@@ -30,16 +30,16 @@ kind: "package-reference"
 
 社区 Host 从本通道主目录的 `catalog-<target>.json` 读取已通过签名校验且兼容的最高版本。内置 HTTPS 地址和清单专用公钥的构建会在 Host 启动时后台检查一次。更高版本的签名清单可以更新已固定程序的下载来源，在下次 Host 启动时生效，确保当前工具、诊断和授权提示使用同一版本。刷新失败时保留已验证的文件。当前构建未配置清单地址或公钥。
 
-FFmpeg 清单固定 `imageio-ffmpeg` 0.8.2 wheel，来源包括清华 TUNA、阿里云、中科大和 PyPI。wheel 包装代码采用 BSD-2-Clause。macOS 内嵌程序报告 GPL-2.0-or-later，Windows 程序内嵌的许可文本为 GPL-3.0-or-later。参见 [PyPI 文件记录](https://pypi.org/project/imageio-ffmpeg/0.8.2/#files)。
+FFmpeg 清单固定 `imageio-ffmpeg` 0.8.2 wheel，来源包括清华 TUNA、阿里云、中科大、腾讯云、华为云和 PyPI。wheel 包装代码采用 BSD-2-Clause。macOS 内嵌程序报告 GPL-2.0-or-later，Windows 程序内嵌的许可文本为 GPL-3.0-or-later。参见 [PyPI 文件记录](https://pypi.org/project/imageio-ffmpeg/0.8.2/#files)。
 
 <a id="downloads"></a>
 ## 下载
 
 Host 调用 `createTransport` 时提供缓存目录和下载设置。传输层根据清单中的固定长度和 SHA-256 重新校验缓存或新下载的文件。镜像请求采用匿名 HTTPS，且仅跟随指向来源允许列表内主机的跳转。镜像返回 Retry-After 时，传输层可继续尝试其他来源。
 
-FFprobe 9.0.2 优先使用 npmmirror，失败后回退到 npm 官方源。Windows 从华为云下载 MinGit 2.56.1.2，失败后回退到 Git for Windows 发布页。macOS 通过第三方 GH-Proxy 服务下载 arm64 版 dugite-native 2.56.1，失败后回退到 GitHub 原始发布地址。该服务仅接收固定的安装包地址。镜像请求不包含仓库地址、凭据或工作区数据。
+FFprobe 9.0.2 优先使用 npmmirror、腾讯云和华为云，失败后回退到 npm 官方源。Windows 优先从华为云、npmmirror、清华 TUNA 和南京大学下载 MinGit 2.56.1.2，失败后回退到 Git for Windows 发布页。macOS 通过 GH-Proxy 下载 arm64 版 dugite-native 2.56.1，失败后回退到 GitHub 原始发布地址。
 
-传输中断后，只有同一 URL 返回匹配的强 ETag 和字节范围，才从已保存的偏移继续写入。服务器若返回整个文件，传输层从头写入。操作结束时 Host 会移除临时分片。
+Host 在运行期间降低近期失败来源的优先级，再按成功率和每字节传输时间为镜像排序。受管安装包和 GitHub 文件最后尝试官方源。每次复用缓存都要重新校验。取消或重启后，每个摘要最多保留一份未完成的下载。缓存用指纹标识原始地址、最终地址和强 ETag。只有重新匹配成功且字节范围正确时才会续传。校验标识变化或服务器返回整个文件时，从头下载。
 
 <a id="staging"></a>
 ## 安装检查
@@ -62,7 +62,11 @@ Host 查询当前安装时会核验受管文件，无需启动子进程。
 
 桌面配置将 `shellOnly` 设为 true。在本地可写会话中，直接调用 `ffmpeg`、`ffprobe` 或 `git` 的命令通过原有 Shell 权限检查后，Host 会自动定位已验证的程序。原有工具调用和命令参数保持不变。Host 不修改全局搜索路径，不重放命令，也不要求用户选择安装包。
 
-只读会话、远程工作目录和指定了程序路径的命令沿用原有 Shell 查找方式。解析器只检查开头的程序名，不扫描脚本或子进程参数。
+只读会话、远程工作区、脚本和用户指定的其他程序路径沿用原有 Shell 行为。新建 Shell 会传入实际工作目录。除直接调用包管理器外，Host 也识别桌面版自带的 Python 和 pnpm 路径。
+
+简单的 `pip install`、`python -m pip install`、`uv pip install`、`npm install`、`pnpm add`、`pnpm install`、`pnpm dlx` 和 `npx` 命令可使用仅对本次生效的镜像。Host 根据[公开包名单](src/packages.ts)和本地简单依赖清单检查所有包名，再用第一个包探测镜像。未知包、凭据、自定义源以及已有 Node 锁文件等不支持的项目沿用原命令。npm 新建的锁文件省略镜像地址。包管理器负责依赖检查、下载和缓存。安装时的网络故障会降低该镜像在后续调用中的优先级。
+
+对简单的 `curl` 下载（PowerShell 中为 `curl.exe`），Host 会匹配固定的公开文件，或向 GitHub 匿名查询 Release 附件的 SHA-256 和 Raw 文件的 Git 对象 ID。先尝试 GH-Proxy，再尝试 GitHub。校验成功后仅替换输入地址，由原进程写入输出。未收录的源码包、查询参数、认证选项和自定义 curl 配置沿用原连接。[固定的源码包](src/public-resources.ts)包括企业微信和腾讯会议的 ZIP 与 tar.gz 快照。上游技能服务仍会校验筛选后的文件。
 
 以下工具仅在单独加载插件并关闭 `shellOnly` 时可用。原生桌面配置不会注册这些额外的工具定义。
 
@@ -145,7 +149,7 @@ Host 内置 [is-number 7.0.0](https://www.npmjs.com/package/is-number/v/7.0.0) �
 
 - 此构建使用随包清单。新增程序摘要需要在新版 Host 中固定相应的校验值。
 - 受管 Git 包含主程序和 HTTPS 支持。需要 SSH 或 Git LFS 等额外助手的工作流需使用合适的本机安装。
-- 此构建通过 GitHub 官方 HTTPS 地址获取公开文件。添加镜像路线需要发行方签名的 Host 清单。
+- 动态 GitHub 下载依赖 GitHub API 的公开响应。缺少摘要、私有仓库或接口限流时保留原命令。
 
 <a id="dev-note"></a>
 ### 开发备注

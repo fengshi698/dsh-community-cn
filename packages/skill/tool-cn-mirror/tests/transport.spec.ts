@@ -473,3 +473,52 @@ describe('mirror transport', () => {
   })
 
 })
+
+it.each(['same', 'changed', 'corrupt'])('reopens an interrupted archive with a %s prefix or validator', async (kind) => {
+  const controller = new AbortController()
+  const item = { ...download(), resume: true, orderedSources: true }
+  serve((request) => { request.respond(200, { etag }).write(originalBytes.subarray(0, split)) })
+  await expect(transport().fetchVerified(item, controller.signal, ({ bytes }) => {
+    if (bytes === split) controller.abort()
+  })).rejects.toMatchObject({ name: 'AbortError' })
+  const [name] = await readdir(root)
+  expect(name).toMatch(/\.resume$/u)
+  const saved = join(root, name!)
+  const data = await readFile(saved)
+  expect(data.includes(a.url)).toBe(false)
+  expect(data.includes(etag)).toBe(false)
+  if (kind === 'corrupt') {
+    data[0] = 0
+    await writeFile(saved, data)
+  }
+  serve((request, index) => {
+    if (index === 1) {
+      request.respond(200, { etag: kind === 'changed' ? '"new"' : etag }).end(originalBytes)
+    } else if (index === 2) {
+      request.respond(206, {
+        etag, 'content-range': `bytes ${split}-${originalBytes.length - 1}/${originalBytes.length}`,
+      }).end(originalBytes.subarray(split))
+    } else finish(request)
+  })
+  const result = transport().fetchVerified(item, new AbortController().signal, ignoreProgress)
+  const path = await result
+  expect(await readFile(path)).toEqual(originalBytes)
+  expect(await readdir(root)).toEqual([basename(path)])
+  if (kind === 'corrupt') {
+    expect(requests).toHaveLength(4)
+    expect(requests[3]?.options.headers).not.toHaveProperty('Range')
+  }
+  if (kind === 'changed') expect(requests).toHaveLength(2)
+  else expect(requests[2]?.options.headers).toMatchObject({ Range: `bytes=${split}-`, 'If-Range': etag })
+})
+
+it('ranks verified mirrors across downloads while reserving the last origin for failures', async () => {
+  const official = { url: 'https://origin.test/archive', redirects: [] }
+  const item = { ...download([a, b, official]), orderedSources: true }
+  const client = transport({ probeConcurrency: 1 })
+  serve((request) => { if (request.url.href === a.url) request.respond(404).end(); else finish(request) })
+  const signal = new AbortController().signal
+  await rm(await client.fetchVerified(item, signal, ignoreProgress))
+  await client.fetchVerified(item, signal, ignoreProgress)
+  expect(requests.map(request => request.url.href)).toEqual([a.url, b.url, b.url])
+})

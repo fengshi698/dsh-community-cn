@@ -504,3 +504,15 @@ describe('register in a profile', () => {
     expect(host.requests).toEqual([])
   })
 })
+
+it.each([true, false])('verifies the kept files of a Host-cached archive before publication (valid: %s)', async (valid) => {
+  const archive = join(home, 'cached.tar.gz')
+  await writeFile(archive, valid ? repository() : repository({ ...KEPT, LICENSE: 'BAD' }))
+  const cached = vi.fn(async () => archive)
+  ctx.provide('publicArchive', cached)
+  const skills = register()
+  expect(await downloaded(skills)).toBe(valid)
+  expect(skills.installed()).toBe(valid)
+  expect(cached).toHaveBeenCalledWith(BASE + archivePath(set), expect.any(AbortSignal))
+  expect(host.requests).toEqual([])
+})

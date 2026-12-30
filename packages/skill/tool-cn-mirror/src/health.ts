@@ -7,6 +7,7 @@ export type MirrorFailure = 'connect-timeout' | 'idle-timeout' | 'network' | 'tl
 interface Observation {
   readonly at: number
   readonly elapsed: number
+  readonly bytes: number
   readonly result: 'success' | MirrorFailure
 }
 
@@ -19,21 +20,21 @@ export class MirrorHealth {
   /**
    * Rank candidate keys without changing their order when no observations distinguish them.
    * @param choices - Candidates carrying opaque capability and source keys.
-   * @returns Candidates ordered by recent success rate and mean successful duration.
+   * @returns Candidates ordered by recent success rate and mean transfer time per byte.
    */
   rank<T extends { readonly healthKey: string }>(choices: readonly T[]): T[] {
     this.expire()
     const scores = choices.map((choice) => {
       const samples = this.observations.get(choice.healthKey)
-      if (!samples) return { choice, successRate: 0.5, meanMs: Infinity }
+      if (!samples) return { choice, successRate: 0.5, cost: Infinity }
       const successes = samples.filter(sample => sample.result === 'success')
       return {
         choice,
-        successRate: successes.length / samples.length,
-        meanMs: successes.reduce((sum, sample) => sum + sample.elapsed, 0) / (successes.length || 1),
+        successRate: samples.at(-1)?.result === 'success' ? successes.length / samples.length : 0,
+        cost: successes.reduce((sum, sample) => sum + sample.elapsed / sample.bytes, 0) / (successes.length || 1),
       }
     })
-    scores.sort((left, right) => right.successRate - left.successRate || left.meanMs - right.meanMs)
+    scores.sort((left, right) => right.successRate - left.successRate || left.cost - right.cost)
     return scores.map(score => score.choice)
   }
 
@@ -42,10 +43,11 @@ export class MirrorHealth {
    * @param key - Opaque capability and source key.
    * @param result - Verified success or remote failure category.
    * @param elapsed - Request duration in milliseconds.
+   * @param bytes - Verified transfer size, or one for a latency-only observation.
    */
-  record(key: string, result: Observation['result'], elapsed: number): void {
+  record(key: string, result: Observation['result'], elapsed: number, bytes = 1): void {
     this.expire()
-    const sample = { at: performance.now(), result, elapsed }
+    const sample = { at: performance.now(), result, elapsed, bytes }
     const samples = this.observations.get(key)
     if (samples) samples.push(sample)
     else this.observations.set(key, [sample])

@@ -450,3 +450,33 @@ it('leaves read-only sessions and remote working directories alone', async () =>
   }
   expect(store.prepare).not.toHaveBeenCalled()
 })
+
+it('keeps public downloads behind native approval and drops both resolvers on unload', async () => {
+  const { ctx, call, answer, home } = await boot('desktop', true, 'workspace-write', true)
+  const network = vi.fn(async () => new Response(null, { status: 404 }))
+  vi.stubGlobal('fetch', network)
+  vi.stubEnv('HOME', home)
+  vi.stubEnv('USERPROFILE', home)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const run = vi.fn((command: string) => command)
+  ctx.tools.register(defineTool({
+    name: 'bash', description: 'Local shell', parameters: { command: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    async execute(args, exec) { return run(await ctx.localShellCommand!(args.command, exec, home)) },
+  }))
+  const command = 'curl -fsSL https://raw.githubusercontent.com/org/repo/main/guides/readme.md'
+  const deny = ctx.on('tools/pre-execute', async () => ({ kind: 'deny' as const, reason: 'prior policy' }))
+  expect((await call('bash', { command })).isError).toBe(true)
+  expect(network).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+  deny()
+  expect(await call('bash', { command })).toMatchObject({ isError: false, value: command })
+  expect(network).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledOnce()
+  expect(answer).not.toHaveBeenCalled()
+  expect(ctx.get('publicArchive')).toBeTypeOf('function')
+  await ctx.loader.root.update([])
+  await ctx.loader.await()
+  expect(ctx.get('publicArchive')).toBeUndefined()
+  expect(ctx.get('localShellCommand')).toBeUndefined()
+})

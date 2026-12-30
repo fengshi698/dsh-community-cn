@@ -28,8 +28,8 @@ declare module '@deepseek-ai/dsh-system-prompt' {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     tools: ToolsService
-    /** Optional Host resolver for local executables, called after the shell tool's own authorization. */
-    localShellCommand?: (command: string, exec: ToolExecution) => Promise<string>
+    /** Optional Host resolver after shell authorization. Fresh shells supply their resolved working directory. */
+    localShellCommand?: (command: string, exec: ToolExecution, workdir?: string) => Promise<string>
   }
 }
 

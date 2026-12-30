@@ -154,3 +154,14 @@ describe('managed tool catalog', () => {
     }
   })
 })
+
+it.each(['win32-x64', 'darwin-arm64'] as const)('keeps verified domestic mirrors before the original %s distributions', (target) => {
+  const { assets } = selectCatalog(target, undefined, undefined)
+  const hosts = assets.map(item => item.sources.map(source => new URL(source.url).hostname))
+  expect(hosts[0]).toEqual(['pypi.tuna.tsinghua.edu.cn', 'mirrors.aliyun.com', 'mirrors.ustc.edu.cn',
+    'mirrors.cloud.tencent.com', 'repo.huaweicloud.com', 'files.pythonhosted.org'])
+  expect(hosts[1]).toEqual(['registry.npmmirror.com', 'mirrors.cloud.tencent.com', 'repo.huaweicloud.com', 'registry.npmjs.org'])
+  expect(hosts[2]).toEqual(target === 'win32-x64'
+    ? ['mirrors.huaweicloud.com', 'registry.npmmirror.com', 'mirrors.tuna.tsinghua.edu.cn', 'mirror.nju.edu.cn', 'github.com']
+    : ['gh-proxy.com', 'github.com'])
+})

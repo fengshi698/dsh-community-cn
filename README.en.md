@@ -12,12 +12,18 @@ This fork handles that step inside the existing shell call. After the normal per
 
 | Task | Tool | Download routes |
 | --- | --- | --- |
-| Read duration, resolution, and codecs | FFprobe | npmmirror, then npm |
-| Convert or compress media | FFmpeg | Tsinghua TUNA, Alibaba Cloud, USTC, and PyPI |
-| Work with repositories on Windows x64 | Git | Huawei Cloud, then Git for Windows |
+| Read duration, resolution, and codecs | FFprobe | npmmirror, Tencent Cloud, Huawei Cloud, npm |
+| Convert or compress media | FFmpeg | Tsinghua TUNA, Alibaba Cloud, USTC, Tencent Cloud, Huawei Cloud, PyPI |
+| Work with repositories on Windows x64 | Git | Huawei Cloud, npmmirror, Tsinghua TUNA, Nanjing University, Git for Windows |
 | Work with repositories on Apple silicon | Git | Third-party GH-Proxy, then GitHub Releases |
 
-**What goes through a mirror?** The app requests fixed public tool packages. It does not send chat messages, local media, repository URLs, or credentials to these mirrors. Git operations such as `clone` and `push` still use your configured remotes. Model requests and general network traffic keep their existing routes.
+**Public dependencies.** Desktop probes domestic indexes for supported `pip`, `uv pip`, `npm`, `pnpm`, and `npx` commands such as `pip install requests` or `pnpm add xlsx`. The selected index applies to that call alone. Existing registry settings, authentication, and unrecognized packages keep the original command. The package manager handles resolution, installation, and caching.
+
+**GitHub downloads.** For supported `curl` calls, Desktop checks release assets against SHA-256, raw files against Git object IDs, and selected source archives against bundled digests. WeCom and Tencent Meeting also reuse the cache for upstream skills. The third-party GH-Proxy service receives only verified public resource URLs.
+
+**Unavailable mirrors.** Desktop ranks sources by recent success and throughput. Managed transfers can fall back to other mirrors and the original source. Verified files are reusable. Sources with strong ETags and range support can resume across attempts. The app never replays an install command.
+
+The app leaves global network settings unchanged. It keeps conversations, local files, and API keys out of mirror requests. Git operations such as `clone` and `push`, private repositories, and model requests keep their original connections.
 
 ## Developer preview
 

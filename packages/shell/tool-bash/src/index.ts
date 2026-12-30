@@ -590,7 +590,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const dshEnv = ctx.shellEnv.collect(exec)
         const resolve = ctx.get('localShellCommand')
         const request: ShellExecRequest = {
-          command: resolve ? await resolve(args.command, exec) : args.command,
+          command: resolve ? await resolve(args.command, exec, workdir) : args.command,
           ...workdir !== undefined ? { workdir } : {},
           ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
           dshEnv,

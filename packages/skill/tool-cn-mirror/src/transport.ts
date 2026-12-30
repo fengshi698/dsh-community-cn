@@ -14,6 +14,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { MirrorHealth } from './health.ts'
 import type { MirrorFailure } from './health.ts'
 import { publishDirectory, sameDirectory } from './publish-directory.ts'
+import { openStage, sealStage, validator, type Checkpoint } from './resume.ts'
 import { readPinned, sameFile } from './store.ts'
 import type { Progress, Source, Target, ToolId } from './types.ts'
 
@@ -55,10 +56,15 @@ export interface Download {
   readonly wheelFilename?: string
   /** Exact permissible response media types for a pinned public file. */
   readonly contentTypes?: readonly string[]
-  /** Try sources in catalog order without contacting the fallback on a successful mirror hit. */
+  /** Keep an interrupted archive across invocations, keyed by its expected digest and size. */
+  readonly resume?: boolean
+  /** Rank the mirrors as a group and contact the final, official source only if they fail. */
   readonly orderedSources?: boolean
   readonly scope?: { readonly target: Target; readonly tool: ToolId; readonly resource: string }
 }
+
+// GitHub's public tree API identifies a raw file by the Git object hash, never by a release archive hash.
+type Resource = Download | (Omit<Download, 'sha256' | 'wheelFilename'> & { gitBlob: string; wheelFilename?: never })
 
 /** Mirror downloads and observations managed by a single Host. */
 export interface Transport {
@@ -96,6 +102,10 @@ interface SourceDiagnostic {
 }
 
 interface ManagedTransport extends Transport {
+  /** Verify GitHub tree entries with Git's blob framing, or release bytes with SHA-256. */
+  fetchVerified(
+    item: Resource, signal: AbortSignal, notify: (progress: Progress) => void, options?: { refresh: true },
+  ): Promise<string>
   /**
    * Read observations for the supplied pinned resource without probing.
    * @param item - Pinned resource identity and permitted source URLs.
@@ -212,7 +222,7 @@ function retryAfterMs(value: string | undefined): number {
   return Number.isNaN(date) ? 0 : Math.max(0, date - Date.now())
 }
 
-function transferOffset(response: IncomingMessage, partial: ResumablePart | undefined, item: Download): number {
+function transferOffset(response: IncomingMessage, partial: ResumablePart | undefined, item: Resource): number {
   const { statusCode, headers } = response
   const { bytes, contentTypes } = item
   if (statusCode === 429) {
@@ -245,7 +255,7 @@ function transferOffset(response: IncomingMessage, partial: ResumablePart | unde
 
 async function openTransfer(
   source: Source,
-  item: Download,
+  item: Resource,
   partial: ResumablePart | undefined,
   signal: AbortSignal,
   timeoutMs: number,
@@ -282,7 +292,7 @@ async function openTransfer(
   }
 }
 
-async function verify(path: string, item: Download, signal: AbortSignal): Promise<boolean> {
+async function verify(path: string, item: Resource, signal: AbortSignal): Promise<boolean> {
   signal.throwIfAborted()
   const stats = await lstat(path).catch((error: unknown) => {
     if (nodeCode(error) === 'ENOENT') return undefined
@@ -294,8 +304,8 @@ async function verify(path: string, item: Download, signal: AbortSignal): Promis
   finally { await disk(() => file.close()) }
 }
 
-async function verifyBytes(file: FileHandle, item: Download, signal: AbortSignal): Promise<boolean> {
-  const hash = createHash('sha256')
+async function verifyBytes(file: FileHandle, item: Resource, signal: AbortSignal): Promise<boolean> {
+  const hash = 'gitBlob' in item ? createHash('sha1').update('blob ' + String(item.bytes) + '\0') : createHash('sha256')
   const buffer = Buffer.allocUnsafe(64 * 1024)
   let position = 0
   while (position < item.bytes) {
@@ -307,13 +317,13 @@ async function verifyBytes(file: FileHandle, item: Download, signal: AbortSignal
   }
   const { bytesRead } = await disk(() => file.read(buffer, 0, 1, position))
   signal.throwIfAborted()
-  return bytesRead === 0 && hash.digest('hex') === item.sha256
+  return bytesRead === 0 && hash.digest('hex') === ('gitBlob' in item ? item.gitBlob : item.sha256)
 }
 
-async function writeChunk(file: FileHandle, chunk: Buffer, offset: number | null): Promise<void> {
+async function writeChunk(file: FileHandle, chunk: Buffer, offset: number): Promise<void> {
   let position = 0
   while (position < chunk.length) {
-    const filePosition = offset === null ? null : offset + position
+    const filePosition = offset + position
     const { bytesWritten } = await disk(() => file.write(chunk, position, chunk.length - position, filePosition))
     if (!bytesWritten) throw new HarnessError('Could not write to the managed tool download cache.', 'MANAGED_DOWNLOAD_DISK')
     position += bytesWritten
@@ -322,16 +332,15 @@ async function writeChunk(file: FileHandle, chunk: Buffer, offset: number | null
 
 async function transferBody(
   transfer: Transfer,
-  part: string | FileHandle,
-  item: Download,
+  part: FileHandle,
+  item: Resource,
   signal: AbortSignal,
   idleMs: number,
   notify: (progress: Progress) => void,
 ): Promise<{ fault: MirrorFault; partial?: ResumablePart } | undefined> {
   const { response, offset, etag, url } = transfer
   let bytes = offset
-  const file = typeof part === 'string' ? await disk(() => open(part, offset ? 'a' : 'w', 0o600)) : part
-  if (typeof part !== 'string' && offset === 0) await disk(() => file.truncate(0))
+  if (offset === 0) await disk(() => part.truncate(0))
   const idle = new MirrorFault('idle-timeout', true)
   const timer = setTimeout(() => response.destroy(idle), idleMs)
   try {
@@ -339,7 +348,7 @@ async function transferBody(
     for await (const chunk of response as AsyncIterable<Buffer>) {
       signal.throwIfAborted()
       if (chunk.length > item.bytes - bytes) throw new MirrorFault('response')
-      await writeChunk(file, chunk, typeof part === 'string' ? null : bytes)
+      await writeChunk(part, chunk, bytes)
       bytes += chunk.length
       timer.refresh()
       notify({ phase: 'fetch', host: url.hostname, bytes, total: item.bytes })
@@ -357,7 +366,6 @@ async function transferBody(
     return { fault }
   } finally {
     clearTimeout(timer)
-    if (typeof part === 'string') await disk(() => file.close())
   }
 }
 
@@ -366,18 +374,23 @@ function sourceKey(item: DiagnosticResource, raw: string): string {
   return createHash('sha256').update(JSON.stringify(scope)).digest('hex')
 }
 
-function orderSources(item: Download, health: MirrorHealth): SourceChoice[] {
+function orderSources(item: Resource, health: MirrorHealth): SourceChoice[] {
   const sources = new Map<string, SourceChoice>()
   for (const source of item.sources) {
     if (sources.has(source.url)) continue
     sources.set(source.url, { healthKey: sourceKey(item, source.url), source })
   }
-  return item.orderedSources ? [...sources.values()] : health.rank([...sources.values()])
+  const choices = [...sources.values()]
+  const fallback = item.orderedSources ? choices.pop() : undefined
+  const ranked = health.rank(choices)
+  if (fallback) ranked.push(fallback)
+  return ranked
 }
 
 interface FetchOptions {
-  readonly item: Download
-  readonly part: string | FileHandle
+  readonly item: Resource
+  readonly part: FileHandle
+  readonly resume?: { checkpoint: Checkpoint | undefined }
   readonly complete: () => Promise<boolean>
   readonly signal: AbortSignal
   readonly deadline: number
@@ -391,13 +404,30 @@ async function downloadFromMirrors(
 ): Promise<void> {
   const { item, part, complete, signal, deadline, notify } = options
   const sources = orderSources(item, health)
+  const saved = options.resume?.checkpoint
+  const resumable = sources.findIndex(({ source }) => source.url === saved?.source)
+  if (resumable > 0) sources.unshift(...sources.splice(resumable, 1))
   const ended = new AbortController()
   const requestSignal = AbortSignal.any([signal, ended.signal])
 
   const probe = async (choice: SourceChoice, partial?: ResumablePart): Promise<Probe> => {
     const started = performance.now()
     try {
-      return { transfer: await openTransfer(choice.source, item, partial, requestSignal, config.connectTimeoutMs) }
+      const transfer = await openTransfer(choice.source, item, partial, requestSignal, config.connectTimeoutMs)
+      // Get the validator from the current origin. Never send a header read from disk.
+      if (!partial && saved && options.resume.checkpoint === saved && choice.source.url === saved.source
+        && transfer.etag && validator(transfer.url.href, transfer.etag).equals(saved.validator)) {
+        const range = { bytes: saved.bytes, etag: transfer.etag, url: transfer.url.href }
+        await transfer.close()
+        options.resume.checkpoint = undefined
+        try {
+          return { transfer: await openTransfer(choice.source, item, range, requestSignal, config.connectTimeoutMs) }
+        } catch (cause) {
+          if (!(cause instanceof MirrorFault) || cause.kind !== 'response') throw cause
+          return { transfer: await openTransfer(choice.source, item, undefined, requestSignal, config.connectTimeoutMs) }
+        }
+      }
+      return { transfer }
     } catch (error) {
       if (!(error instanceof MirrorFault)) throw error
       if (!requestSignal.aborted) health.record(choice.healthKey, error.kind, performance.now() - started)
@@ -409,7 +439,16 @@ async function downloadFromMirrors(
     if ('fault' in candidate) return candidate
     const transfer = candidate.transfer
     try {
-      const result = await transferBody(transfer, part, item, requestSignal, config.idleTimeoutMs, notify)
+      const resume = options.resume
+      const tag = resume && transfer.etag ? validator(transfer.url.href, transfer.etag) : undefined
+      if (resume) resume.checkpoint = undefined
+      const result = await transferBody(transfer, part, item, requestSignal, config.idleTimeoutMs, (progress) => {
+        if (resume && tag) {
+          resume.checkpoint = progress.bytes > 0 && progress.bytes < item.bytes
+            ? { source: choice.source.url, bytes: progress.bytes, validator: tag } : undefined
+        }
+        notify(progress)
+      })
       signal.throwIfAborted()
       if (result) {
         health.record(choice.healthKey, result.fault.kind, performance.now() - transfer.started)
@@ -418,9 +457,9 @@ async function downloadFromMirrors(
       notify({ phase: 'verify', host: transfer.url.hostname, bytes: item.bytes, total: item.bytes })
       if (!await complete()) {
         health.record(choice.healthKey, 'integrity', performance.now() - transfer.started)
-        return { fault: new MirrorFault('integrity') }
+        return { fault: new MirrorFault('integrity', transfer.offset > 0) }
       }
-      health.record(choice.healthKey, 'success', performance.now() - transfer.started)
+      health.record(choice.healthKey, 'success', performance.now() - transfer.started, item.bytes - transfer.offset)
       return undefined
     } finally {
       await transfer.close()
@@ -439,7 +478,8 @@ async function downloadFromMirrors(
     return !await attempt(choice, await probe(choice, result.partial))
   }
 
-  const concurrency = item.orderedSources ? 1 : config.probeConcurrency
+  const mirrors = item.orderedSources ? Math.max(1, sources.length - 1) : sources.length
+  const concurrency = saved ? 1 : Math.min(config.probeConcurrency, mirrors)
   const pending = new Map<SourceChoice, Promise<{ choice: SourceChoice; candidate: Probe }>>()
   for (const choice of sources.slice(0, concurrency)) {
     const promise = probe(choice).then(candidate => ({ choice, candidate }))
@@ -555,7 +595,7 @@ function discardWheel(directories: readonly CacheDirectory[], path: string, owne
 
 async function fetchWheel(
   root: string, identity: string, filename: string, refresh: boolean,
-  options: Omit<FetchOptions, 'part' | 'complete'>, config: DownloadConfig, health: MirrorHealth,
+  options: Omit<FetchOptions, 'part' | 'complete' | 'item'> & { item: Download }, config: DownloadConfig, health: MirrorHealth,
 ): Promise<string> {
   const { item, signal } = options
   const initial = wheelCacheDirectory(root, false)
@@ -656,7 +696,7 @@ export function createTransport(root: string, config: DownloadConfig): ManagedTr
     async fetchVerified(item, signal, notify, options) {
       signal.throwIfAborted()
       if (!Number.isSafeInteger(item.bytes) || item.bytes <= 0 || item.bytes > settings.maxAssetBytes
-        || !/^[a-f0-9]{64}$/u.test(item.sha256) || !item.sources.length
+        || !item.sources.length || ('gitBlob' in item ? !/^[a-f0-9]{40}$/u.test(item.gitBlob) : !/^[a-f0-9]{64}$/u.test(item.sha256))
         || (item.wheelFilename !== undefined && !/^[a-z0-9_][a-z0-9_.+!-]{0,249}\.whl$/iu.test(item.wheelFilename))) {
         throw new HarnessError('The pinned download does not meet managed tool limits.', 'MANAGED_DOWNLOAD_ASSET')
       }
@@ -669,7 +709,8 @@ export function createTransport(root: string, config: DownloadConfig): ManagedTr
           'MANAGED_DOWNLOAD_TIMEOUT',
         ))
       }, settings.totalTimeoutMs)
-      const identity = `${item.sha256}-${item.bytes}`
+      const digest = 'gitBlob' in item ? 'blob-' + item.gitBlob : item.sha256
+      const identity = digest + '-' + String(item.bytes)
       const cached = join(root, identity + '.archive')
       let part: string | undefined
       const report = (progress: Progress) => {
@@ -682,25 +723,44 @@ export function createTransport(root: string, config: DownloadConfig): ManagedTr
       try {
         const transfer = { item, signal: operationSignal, deadline, notify: report }
         if (item.wheelFilename !== undefined) {
-          return await fetchWheel(root, identity, item.wheelFilename, options?.refresh === true, transfer, settings, health)
+          return await fetchWheel(root, identity, item.wheelFilename, options?.refresh === true, { ...transfer, item }, settings, health)
         }
         if (!options?.refresh && await verify(cached, item, operationSignal)) return cached
         operationSignal.throwIfAborted()
         await disk(() => mkdir(root, { recursive: true, mode: 0o700 }))
         operationSignal.throwIfAborted()
         const staged = join(root, `${randomUUID()}.part`)
-        const reservation = await disk(() => open(staged, 'wx', 0o600))
+        const saved = item.resume ? join(root, identity + '.resume') : undefined
+        const { file, checkpoint } = await disk(() => openStage(staged, saved, item.bytes, item.sources.map(source => source.url)))
         part = staged
-        await disk(() => reservation.close())
-        await downloadFromMirrors({
-          ...transfer, part,
-          async complete() {
-            if (!await verify(staged, item, operationSignal)) return false
-            operationSignal.throwIfAborted()
-            await disk(() => rename(staged, cached))
-            return true
-          },
-        }, settings, health)
+        const resume = { checkpoint }
+        try {
+          await downloadFromMirrors({
+            ...transfer, part: file, ...(saved ? { resume } : {}),
+            async complete() {
+              const stat = await disk(() => file.stat({ bigint: true }))
+              if (!await verifyBytes(file, item, operationSignal)) return false
+              if (!sameFile(stat, await disk(() => lstat(staged, { bigint: true })))) throw wheelCacheChanged()
+              operationSignal.throwIfAborted()
+              await disk(() => file.close())
+              await disk(() => rename(staged, cached))
+              part = undefined
+              return true
+            },
+          }, settings, health)
+        } finally {
+          const prefix = resume.checkpoint
+          let keep = false
+          try {
+            if (saved && prefix) keep = await disk(() => sealStage(file, prefix))
+          } finally {
+            await disk(() => file.close())
+          }
+          if (keep && saved) {
+            await disk(() => rename(staged, saved))
+            part = undefined
+          }
+        }
         return cached
       } finally {
         clearTimeout(timer)

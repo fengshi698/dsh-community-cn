@@ -262,7 +262,7 @@ export function createToolStore(options: ToolStoreOptions): ToolStore {
         controller, waiters: new Set(),
         result: track(Promise.resolve().then(() => transport.fetchVerified({
           key: asset.sha256, bytes: asset.bytes, sha256: asset.sha256, sources: asset.sources,
-          scope: { target, tool: asset.id, resource: 'archive' }, orderedSources: asset.id !== 'ffmpeg',
+          scope: { target, tool: asset.id, resource: 'archive' }, orderedSources: true, resume: true,
         }, controller.signal, (progress) => {
           created.progress = progress
           for (const waiter of created.waiters) report(waiter, progress)

@@ -77,7 +77,8 @@ export default class UpstreamSkills extends Service {
     const caller = this.ctx
     let provider!: UpstreamSkillProvider
     const withdraw = caller.skills.registerProvider((control) => {
-      provider = new UpstreamSkillProvider(registration, this.config, control, caller.logger, caller.get('profileContext'))
+      provider = new UpstreamSkillProvider(registration, this.config, control, caller.logger, caller.get('profileContext'),
+        (url, signal) => caller.get('publicArchive')?.(url, signal))
       return provider
     })
     provider.start()
@@ -124,6 +125,7 @@ class UpstreamSkillProvider implements SkillProvider {
     private readonly control: SkillProviderControl,
     private readonly logger: Context['logger'],
     profile: ProfileContext | undefined,
+    private readonly cached: (url: string, signal: AbortSignal) => Promise<string | undefined> | undefined,
   ) {
     this.name = options.name
     const { skillsDir } = options
@@ -252,7 +254,7 @@ class UpstreamSkillProvider implements SkillProvider {
     const { skillsUrls, skillsTimeoutMs } = this.config
     const files = await downloadSkillSet(this.options.set, skillsUrls, skillsTimeoutMs, signal, (message, error) => {
       this.logger.warn(`${this.name}: ${message}`, error)
-    })
+    }, this.cached)
     const staging = join(dirname(this.directory), `.${basename(this.directory)}-${randomUUID()}`)
     await mkdir(staging, { recursive: true })
     try {

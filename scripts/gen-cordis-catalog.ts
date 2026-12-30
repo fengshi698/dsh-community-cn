@@ -216,7 +216,8 @@ export const SERVICE_PAGE: Record<string, string> = {
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   deepseekAuthBilling: 'isolated loopback packaging test credential filter — packages/account/deepseek-auth/README.md owns its application',
-  localShellCommand: 'optional local shell executable resolution after authorization — packages/skill/tool-cn-mirror/README.md owns the desktop implementation',
+  publicArchive: 'optional profile archive lookup — packages/connector/upstream-skills/README.md owns archive selection and validation',
+  localShellCommand: 'optional local shell command resolution after authorization — packages/skill/tool-cn-mirror/README.md owns the desktop implementation',
   communityToolTarget: 'launcher-provided native target — packages/skill/tool-cn-mirror/README.md owns the platform catalog',
   cuaEnabled: 'profile activation for native providers and preview services — packages/computer-use/cua/README.md',
   cuaInputPreference: 'profile setting for native Computer Use — packages/computer-use/cua/README.md owns its storage and precedence',

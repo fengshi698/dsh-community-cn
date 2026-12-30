@@ -107,6 +107,8 @@ Each profile that `dsh` launches has a directory of its own for a plugin's files
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+A profile can supply a cached archive through `ctx.publicArchive`. The service checks the same file selection, byte limit and digest for local and remote archives. An unknown URL goes to the configured downloader.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

@@ -125,6 +125,8 @@ Loader 结算后，app-boot 在仅 optional 条目未激活时输出警告。如
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+应用配置可提供 `ctx.publicArchive`，将公开网址解析为已校验的本地压缩包路径。返回 `undefined` 时调用方继续使用原有下载方式。
+
 <details>
 <summary>实现细节——点击展开</summary>
 

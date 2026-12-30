@@ -1,6 +1,7 @@
 /** Download one upstream skill set from a GitHub commit archive: kept files, path checks, the size bound, and the digest. */
 
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -149,6 +150,7 @@ export async function fetchArchive(
  * @param urls - archive download prefixes tried in order; each serves `<owner>/<repository>/tar.gz/<commit>`.
  * @param timeoutMs - how long one prefix may take to deliver the whole archive.
  * @param signal - aborts the download without trying the next prefix.
+ * @param cached - Optional local Host archive lookup. The same file selection and digest apply to a cache hit.
  * @param warn - receives one message and error for each prefix that fails.
  * @returns the verified kept files.
  * @throws the abort reason, or an error naming the set when every prefix fails.
@@ -156,12 +158,17 @@ export async function fetchArchive(
 export async function downloadSkillSet(
   set: UpstreamSkillSet, urls: readonly string[], timeoutMs: number, signal: AbortSignal,
   warn: (message: string, error: unknown) => void,
+  cached?: (url: string, signal: AbortSignal) => Promise<string | undefined> | undefined,
 ): Promise<Map<string, Buffer>> {
   let failure: unknown
   for (const base of urls) {
     const url = archiveUrl(base, set)
     try {
-      const files = await fetchArchive(url, set, set.bytes, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]))
+      const active = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      const path = await cached?.(url, active)
+      active.throwIfAborted()
+      const files = path === undefined ? await fetchArchive(url, set, set.bytes, active)
+        : await readArchive(createReadStream(path, { signal: active }), set, set.bytes)
       if (digestFiles(files) !== set.sha256) throw new Error(`the kept files of ${url} do not match the pinned digest`)
       return files
     } catch (error) {

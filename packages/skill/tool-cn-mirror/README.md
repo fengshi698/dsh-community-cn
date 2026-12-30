@@ -30,16 +30,16 @@ On macOS arm64 and Windows x64, community Desktop uses the ordinary Bash and Pow
 
 The community Host reads the highest compatible signed revision from `catalog-<target>.json` in its channel home. A build with a configured HTTPS endpoint and dedicated catalog key checks once in the background at Host startup. A newer signed catalog can change download sources for pinned executables. It takes effect at the next Host start, keeping the running tools, diagnostics and consent prompts on one revision. A failed refresh leaves the last verified file in place. This build ships without a catalog endpoint or key.
 
-The FFmpeg catalog pins `imageio-ffmpeg` 0.8.2 wheels from Tsinghua TUNA, Alibaba Cloud, USTC and PyPI. The wheel wrapper uses BSD-2-Clause. The macOS binary reports GPL-2.0-or-later, and the Windows binary embeds the GPL-3.0-or-later license text. See the [PyPI file records](https://pypi.org/project/imageio-ffmpeg/0.8.2/#files).
+The FFmpeg catalog pins `imageio-ffmpeg` 0.8.2 wheels from Tsinghua TUNA, Alibaba Cloud, USTC, Tencent Cloud, Huawei Cloud and PyPI. The wheel wrapper uses BSD-2-Clause. The macOS binary reports GPL-2.0-or-later, and the Windows binary embeds the GPL-3.0-or-later license text. See the [PyPI file records](https://pypi.org/project/imageio-ffmpeg/0.8.2/#files).
 
 <a id="downloads"></a>
 ## Downloads
 
 The Host supplies the cache directory and download settings to `createTransport`. The transport validates each cache hit and completed transfer against the catalog's byte count and SHA-256 digest. Mirror requests use anonymous HTTPS and follow redirects within the source's hostname allowlist. A mirror's Retry-After delay leaves other sources available for download.
 
-FFprobe 9.0.2 uses npmmirror with the npm registry as fallback. Windows uses MinGit 2.56.1.2 from Huawei Cloud with a Git for Windows release as fallback. macOS uses the arm64 dugite-native 2.56.1 archive via the third-party GH-Proxy service with the original GitHub release as fallback. Only the pinned release URL goes through this service. Repository URLs, credentials and workspace data stay out of mirror requests.
+FFprobe 9.0.2 uses npmmirror, Tencent Cloud and Huawei Cloud before npm. Windows uses MinGit 2.56.1.2 from Huawei Cloud, npmmirror, Tsinghua TUNA and Nanjing University before Git for Windows. macOS uses the arm64 dugite-native 2.56.1 archive via GH-Proxy before GitHub Releases.
 
-The transfer resumes at the saved offset only when the same URL returns a matching strong ETag and byte range. When a server returns the entire file, the transfer restarts from byte zero. The Host removes partial files when the operation ends.
+Within one Host, recent failures lower a source’s rank. Success rate and transfer time per byte order the remaining mirrors. Managed archives and GitHub files reserve the original source for fallback. A cached file must pass verification again. One interrupted prefix per digest can survive cancellation or restart. The cache stores fingerprints of the original URL and final URL with its strong ETag. Only a fresh match and an exact byte range allow continuation. A changed validator or a full response restarts the transfer.
 
 <a id="staging"></a>
 ## Staging
@@ -62,7 +62,11 @@ The Host verifies managed files without starting a subprocess when looking up th
 
 The Desktop overlay sets `shellOnly` to true. After ordinary shell authorization, a direct `ffmpeg`, `ffprobe` or `git` invocation in a local writable Session resolves to a verified executable. The original arguments and tool call remain intact. The Host never changes the global search path, replays the command, or asks the user to select a package.
 
-Read-only Sessions, remote working directories and explicit executable paths retain normal shell resolution. The resolver checks the leading program name only. It does not search scripts or subprocess arguments.
+Read-only Sessions, remote workspaces, scripts and arbitrary explicit paths retain normal shell resolution. Fresh shells pass the resolved working directory to the Host. The Host recognizes bundled Python and pnpm paths as well as bare package manager names.
+
+A plain `pip install`, `python -m pip install`, `uv pip install`, `npm install`, `pnpm add`, `pnpm install`, `pnpm dlx` or `npx` command can use an index for that process. The Host checks the [public package list](src/packages.ts) and simple local manifests before probing the first package. It skips unknown names, credentials, custom sources and unsupported projects, including existing Node lockfiles. New npm locks omit registry URLs. After probing, the package manager owns dependency checks, downloads and its cache. Network failures lower the index’s rank on the next call.
+
+For plain `curl` downloads (`curl.exe` in PowerShell), the Host checks exact public pins or obtains release SHA-256 values and raw file object IDs from GitHub anonymously. It tries GH-Proxy before GitHub. A verified file replaces only the input URL, leaving the original process to write the output. Unknown archives, queries, authentication flags and custom curl configuration retain the original route. The [pinned source archives](src/public-resources.ts) include ZIP and tar.gz snapshots of WeCom and Tencent Meeting. The upstream skills service still verifies its selected files.
 
 The following tools are available only when the plugin is loaded separately with `shellOnly` disabled. The native overlay registers none of these additional tool schemas.
 
@@ -144,7 +148,7 @@ Tool results and shell hints append to Session history.
 
 - This build uses the bundled catalog. New executable digests require matching pins in a new Host build.
 - The managed Git distribution includes the core executable and HTTPS support. Workflows that need extra helpers such as SSH or Git LFS require a suitable local installation.
-- This build uses official GitHub HTTPS routes for public files. Additional GitHub mirror routes require a release-signed Host manifest.
+- Dynamic GitHub downloads need a public response from GitHub’s API. A missing digest, a private repository or an API rate limit leaves the command unchanged.
 
 <a id="dev-note"></a>
 ### Dev Note

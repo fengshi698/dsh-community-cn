@@ -1,4 +1,5 @@
 /** Archive and file fingerprints for optional Desktop executables. */
+import { packageSources } from './sources.ts'
 import minGit from './mingit.json' with { type: 'json' }
 import type { Asset, Target } from './types.ts'
 import type { ExecutablePin } from './store.ts'
@@ -10,6 +11,9 @@ const windowsGit: Asset = {
   entry: 'ucrt64/bin/git.exe', requires: [], license: 'GPL-2.0-only',
   sources: [
     { url: 'https://mirrors.huaweicloud.com/git-for-windows/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip', redirects: [] },
+    { url: 'https://registry.npmmirror.com/-/binary/git-for-windows/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip', redirects: ['cdn.npmmirror.com'] },
+    { url: 'https://mirrors.tuna.tsinghua.edu.cn/github-release/git-for-windows/git/LatestRelease/MinGit-2.56.1.2-64-bit.zip', redirects: [] },
+    { url: 'https://mirror.nju.edu.cn/github-release/git-for-windows/git/LatestRelease/MinGit-2.56.1.2-64-bit.zip', redirects: [] },
     { url: 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip',
       redirects: ['release-assets.githubusercontent.com'] },
   ],
@@ -47,10 +51,7 @@ function probeAsset(target: Target, bytes: number, sha256: string): Asset {
     id: 'ffprobe', check: 'ffprobe', target, version, bytes, sha256,
     entry: target === 'win32-x64' ? 'package/bin/ffprobe.exe' : 'package/bin/ffprobe',
     requires: [], license: 'GPL-3.0-or-later',
-    sources: [
-      { url: 'https://registry.npmmirror.com' + path, redirects: ['cdn.npmmirror.com'] },
-      { url: 'https://registry.npmjs.org' + path, redirects: [] },
-    ],
+    sources: packageSources('npm', path),
   }
 }
 

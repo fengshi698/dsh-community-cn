@@ -109,6 +109,8 @@ A tool can retain pure `presentCall()` and `presentResult()` methods for Host-lo
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+After authorization, shell tools can use `ctx.localShellCommand` to resolve an execution command. Fresh shells pass the resolved working directory. The original tool call stays in the Session.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

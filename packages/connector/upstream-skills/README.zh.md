@@ -107,6 +107,8 @@ Service 按顺序从每个 `skillsUrls` 前缀下载 `<前缀>/<owner>/<reposito
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+配置可通过 `ctx.publicArchive` 提供缓存的压缩包。服务对本地和远程压缩包使用相同的文件筛选、字节上限和摘要校验。未知地址仍由配置的下载器处理。
+
 <details>
 <summary>实现内部细节——点击展开</summary>
 

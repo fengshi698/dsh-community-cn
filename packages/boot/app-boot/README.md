@@ -125,6 +125,8 @@ If your app owns the terminal, it can hand the terminal back before the process 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+A profile may provide `ctx.publicArchive` to resolve a public URL to a verified local archive. Returning `undefined` leaves the caller’s download route unchanged.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

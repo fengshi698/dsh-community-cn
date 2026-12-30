@@ -37,6 +37,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Present only in a profile launched by dsh. */
     profileContext: ProfileContext
+    /** Optional profile download cache. An unknown archive stays with the caller's normal downloader. */
+    publicArchive?: (url: string, signal: AbortSignal) => Promise<string | undefined>
   }
 }
 
