@@ -1,6 +1,6 @@
 # DSH Community CN
 
-[English](README.md) | 中文
+[English](README.en.md) | 中文
 
 **DSH Community CN 是基于 [DeepSeek Harness 官方桌面版 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) 独立维护的非官方社区版，面向国内网络环境。** 登录、聊天和命令审批沿用原版交互。社区版有独立的名称、图标、数据目录和更新通道。
 
@@ -63,13 +63,19 @@ pnpm --dir apps/desktop run start --community
 
 社区版遇到问题，请在 [DSH Community CN Issues](https://github.com/fengshi698/dsh-community-cn/issues) 提交反馈，注明操作系统、处理器架构、工具名称和错误信息。发布前请删去 API Key、私有地址和个人路径。
 
+<a id="contributing"></a>
+
 ## 参与贡献
 
 请阅读[贡献指南](CONTRIBUTING.zh.md)。桌面端的部分实现改编自 [dsh-cn-mirror](packages/skill/tool-cn-mirror/UPSTREAM.md)，遵循其 [MIT 许可](packages/skill/tool-cn-mirror/LICENSE.cn-mirror)。
 
+<a id="development"></a>
+
 ## 开发
 
 请参阅[桌面端说明](apps/desktop/README.zh.md)、[开发指南](docs/development.zh.md)和[架构文档](docs/architecture.zh.md)。编码助手请遵循 [AGENTS.md](AGENTS.md)。
+
+<a id="citation"></a>
 
 ## 引用
 
@@ -82,6 +88,8 @@ pnpm --dir apps/desktop run start --community
   howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
 }
 ```
+
+<a id="license"></a>
 
 ## 许可证
 

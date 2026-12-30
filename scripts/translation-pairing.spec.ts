@@ -520,6 +520,17 @@ describe('translation structural signature', () => {
 })
 
 describe('pair CLI arguments', () => {
+  it('groups all homepage paths under the English source and keeps nested READMEs unchanged', () => {
+    const homepage = { source: 'README.en.md', zh: 'README.md', meta: 'README.i18n.yaml' }
+    for (const path of [...Object.values(homepage), 'README.zh.md']) {
+      expect(isTranslationScopeFile(path)).toBe(true)
+      expect(translationPairPaths(pairAnchorOfArgument(path))).toEqual(homepage)
+    }
+    expect(translationPairPaths(pairAnchorOfArgument('docs/README.zh.md'))).toEqual({
+      source: 'docs/README.md', zh: 'docs/README.zh.md', meta: 'docs/README.i18n.yaml',
+    })
+  })
+
   it('normalizes any pair file or bare stem to the English anchor', () => {
     expect(pairAnchorOfArgument('docs/foo.md')).toBe('docs/foo.md')
     expect(pairAnchorOfArgument('docs/foo.zh.md')).toBe('docs/foo.md')

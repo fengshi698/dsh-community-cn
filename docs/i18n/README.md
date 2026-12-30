@@ -8,6 +8,7 @@ This repo's documentation is read by people and agents both inside and outside t
 
 - **Both languages carry equal authority.** A document may be authored and reviewed in either language first — a Chinese-first Agent Note is as legitimate as an English-first one — and the counterpart is translated from it. Neither file outranks the other; what binds them is that they must say the same thing.
 - **A pair is three sibling files.** The English `foo.md`, the Chinese `foo.zh.md`, and a consistency record `foo.i18n.yaml`, all in the same directory. No locale directories, no separate translation repo, no interleaved bilingual files. Pairs merge whole: a PR never lands one language without the other two files.
+- **Repository homepage.** Edit the Chinese `README.md` and English `README.en.md` at the repository root. After reviewing both, run `pnpm run verify-translation-pairing --write README.md` to refresh the record and the identical `README.zh.md` copy for existing links. Subdirectory READMEs follow the usual convention.
 - **The consistency record.** `foo.i18n.yaml` holds one entry per heading section that still contains language-specific content. The key is the section's English heading-slug path (`/` for text before the first heading; a repeated path gets `~2`, `~3`, …), and the entry holds a hash of the English and of the Chinese blocks in that section that differ between the two sides:
 
   ```yaml

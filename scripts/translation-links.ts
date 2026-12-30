@@ -12,6 +12,9 @@ import {
   type MarkdownDestination,
 } from './markdown.ts'
 
+/** GitHub displays Chinese at the repository root. Subdirectory READMEs keep the upstream convention. */
+export const rootReadme = { source: 'README.en.md', zh: 'README.md', meta: 'README.i18n.yaml' } as const
+
 /** Repository and source document used to resolve one relative link. */
 export interface TranslationLinkContext {
   /** Absolute repository root. */
@@ -136,10 +139,10 @@ function resolveRepositoryTarget(
 }
 
 function translationPairTarget(targetPath: string, context: TranslationLinkContext): TranslationPairTarget | undefined {
-  const source = targetPath.endsWith('.zh.md')
-    ? targetPath.replace(/\.zh\.md$/, '.md')
-    : targetPath.endsWith('.md') ? targetPath : undefined
-  if (source === undefined || !context.isTranslationPairSource(source)) return undefined
+  // Keep the original semantic key for links to the repository README in existing pairing records.
+  if (!targetPath.endsWith('.md')) return undefined
+  const source = targetPath === rootReadme.source ? rootReadme.zh : targetPath.replace(/\.zh\.md$/, '.md')
+  if (!context.isTranslationPairSource(source)) return undefined
   const zh = source.replace(/\.md$/, '.zh.md')
   return { source, zh }
 }
@@ -186,7 +189,15 @@ function resolveTranslationLink(
   if (targetPath === undefined) return undefined
   const pair = translationPairTarget(targetPath, context)
   if (pair === undefined) return undefined
-  const locale = context.sourcePath.endsWith('.zh.md') ? 'zh' : 'en'
+  const locale = context.sourcePath === rootReadme.zh || context.sourcePath.endsWith('.zh.md') ? 'zh' : 'en'
+  if (pair.source === rootReadme.zh) {
+    const expectedPath = locale === 'en' ? rootReadme.source : rootReadme.zh
+    return {
+      pair, locale, expectedPath, suffix: authored.suffix,
+      targetPath: targetPath === 'README.zh.md' ? rootReadme.zh : targetPath,
+      expectedUrl: relativeExpectedPath(context, expectedPath, authored.path) + authored.suffix,
+    }
+  }
   const expectedPath = locale === 'zh' ? pair.zh : pair.source
   return {
     pair,

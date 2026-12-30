@@ -1,37 +1,45 @@
 # DSH Community CN
 
-English | [中文](README.zh.md)
+[English](README.en.md) | 中文
 
-**DSH Community CN is an independent desktop fork of [DeepSeek Harness 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) for people working on mainland Chinese networks.** It keeps the upstream sign-in, chat, and command approval screens. The community name, icon, profile, and update channel are separate.
+**DSH Community CN 是基于 [DeepSeek Harness 官方桌面版 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) 独立维护的非官方社区版，面向国内网络环境。** 登录、聊天和命令审批沿用原版交互。社区版有独立的名称、图标、数据目录和更新通道。
 
-## Why this fork exists
+<a id="why-this-fork-exists"></a>
 
-Ask the agent to check the length of a video, and it may run `ffprobe`. If the executable is missing, a simple question can turn into a search for the right download, a long wait for GitHub Releases, and a manual change to `PATH`.
+## 为什么做这个版本
 
-This fork handles that step inside the existing shell call. After the normal permission check, the desktop app looks for a verified cached copy or a recognized local installation. If needed, it downloads the matching package, checks its size and SHA-256 digest, verifies the extracted files, and tests the program. The original command runs once. Subsequent calls can reuse the verified copy.
+你只是想问一句「这个视频有多长？」，助手可能就要调用 `ffprobe`。如果电脑上缺少这个工具，你可能得先找适合当前系统的安装包，等 GitHub Releases 下载完成，再手动配置 `PATH`，才能继续原来的任务。
 
-| Task | Tool | Download routes |
+社区版把这一步放进原来的命令执行流程。通过原有权限检查后，桌面端会先查找已校验的缓存或能识别的本机安装。缺少可用工具时，它会自动下载对应版本，核对文件大小和 SHA-256 摘要，校验解压后的文件，再试运行程序。用户的原命令只执行一次，以后可以复用已校验的工具。
+
+| 想完成的任务 | 所需工具 | 下载来源 |
 | --- | --- | --- |
-| Read duration, resolution, and codecs | FFprobe | npmmirror, then npm |
-| Convert or compress media | FFmpeg | Tsinghua TUNA, Alibaba Cloud, USTC, and PyPI |
-| Work with repositories on Windows x64 | Git | Huawei Cloud, then Git for Windows |
-| Work with repositories on Apple silicon | Git | Third-party GH-Proxy, then GitHub Releases |
+| 查看视频时长、分辨率和编码 | FFprobe | 优先用 npmmirror，失败后尝试 npm |
+| 转码或压缩音视频 | FFmpeg | 清华 TUNA、阿里云、中科大和 PyPI |
+| 在 Windows x64 上操作代码仓库 | Git | 优先用华为云，失败后尝试 Git for Windows |
+| 在 Apple 芯片的 Mac 上操作代码仓库 | Git | 优先用第三方 GH-Proxy，失败后尝试 GitHub Releases |
 
-**What goes through a mirror?** The app requests fixed public tool packages. It does not send chat messages, local media, repository URLs, or credentials to these mirrors. Git operations such as `clone` and `push` still use your configured remotes. Model requests and general network traffic keep their existing routes.
+**哪些请求会经过镜像？** 桌面端只向镜像请求地址固定的公开工具安装包。聊天内容、本地音视频、仓库地址和凭据都不会发给这些镜像。`git clone` 和 `git push` 仍然使用你配置的远程地址。模型请求和其他网络流量也沿用原来的连接方式。
 
-## Developer preview
+<a id="developer-preview"></a>
 
-On **macOS arm64 and Windows x64**, automatic setup applies to direct `ffmpeg`, `ffprobe`, and `git` commands in writable local Bash and PowerShell sessions. It leaves read-only sessions, remote workspaces, explicit executable paths, and calls inside scripts alone. It adds no installer prompt and leaves your system `PATH` unchanged.
+## 开发者预览
 
-The first download needs a working source. If every source is unreachable, the shell falls back to its usual command lookup. The managed Git package covers local operations and HTTPS. Install a suitable Git distribution for SSH or Git LFS. See [tool preparation](packages/skill/tool-cn-mirror/README.md) for the checks and limitations.
+**macOS arm64 和 Windows x64** 的本地可写会话中，Bash 或 PowerShell 直接调用 `ffmpeg`、`ffprobe` 和 `git` 时会自动准备工具。只读会话、远程工作区、指定程序路径的命令和脚本内部调用维持原有行为。无需额外确认安装，系统 `PATH` 保持不变。
 
-This repository provides a **source preview**. The macOS build has been exercised on Apple silicon. Windows package checks still need confirmation on a Windows machine. This preview has no signed update feed. Review the [safety notice](SAFETY.md) and [release checks](docs/community/release.md).
+首次下载需要至少一个可访问的来源。所有来源都连不上时，Shell 会按原来的方式查找命令。社区版提供的 Git 支持本地操作和 HTTPS。需要 SSH 或 Git LFS 时，请安装支持这些功能的 Git 发行版。详见[工具准备与校验](packages/skill/tool-cn-mirror/README.zh.md)。
 
-## Run
+当前仓库提供**源码预览版**。macOS 已在 Apple 芯片设备上实测，Windows 端已核验工具包，仍待真机运行验证。预览版尚未配置签名更新源。运行前请阅读[安全说明](SAFETY.zh.md)和[发行检查](docs/community/release.zh.md)。
 
-### Run from source
+<a id="run"></a>
 
-To try **DSH Community Preview**, install Git, Node.js 24.22.3, pnpm 11.28.5, and the [native build prerequisites](docs/development.md). Building from source requires separate downloads for dependencies and Electron.
+## 运行
+
+<a id="run-from-source"></a>
+
+### 从源码运行
+
+如需体验 **DSH Community Preview**，请先安装 Git、Node.js 24.22.3、pnpm 11.28.5，并按[开发指南](docs/development.zh.md)准备系统编译工具。从源码构建仍需单独下载依赖和 Electron。
 
 ```sh
 git clone https://github.com/fengshi698/dsh-community-cn.git
@@ -41,25 +49,35 @@ pnpm run build
 pnpm --dir apps/desktop run start --community
 ```
 
-Open a writable local workspace containing a video and ask the agent to use FFprobe to report its duration and resolution. The original command stays visible in the conversation. The first call may take longer while the app prepares the tool.
+打开一个包含视频的本地可写工作区，试着问「请用 FFprobe 查看这个视频的时长和分辨率」。聊天里仍然显示原来的命令。首次使用可能需要多等一会儿，让桌面端准备好工具。
 
-### Run from npm
+<a id="run-from-npm"></a>
 
-For the upstream Web UI, run `npx @deepseek-ai/dsh web`, or run `pnpm dsh web` after the source build. These launch the Web UI without the community desktop integration. See the [Web UI guide](docs/user/guide/index.md).
+### 通过 npm 运行
 
-## Community and support
+如需使用上游 Web 界面，可执行 `npx @deepseek-ai/dsh web`，或在完成源码构建后执行 `pnpm dsh web`。这两个入口都不会启用社区桌面版的工具下载功能。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
 
-Report problems with this fork in [DSH Community CN Issues](https://github.com/fengshi698/dsh-community-cn/issues). Include the operating system, CPU architecture, tool, and error message. Remove API keys, private URLs, and personal paths before posting.
+<a id="community-and-support"></a>
 
-## Contributing
+## 社区与支持
 
-Read the [contribution guide](CONTRIBUTING.md). The desktop integration adapts parts of [dsh-cn-mirror](packages/skill/tool-cn-mirror/UPSTREAM.md) under its [MIT license](packages/skill/tool-cn-mirror/LICENSE.cn-mirror).
+社区版遇到问题，请在 [DSH Community CN Issues](https://github.com/fengshi698/dsh-community-cn/issues) 提交反馈，注明操作系统、处理器架构、工具名称和错误信息。发布前请删去 API Key、私有地址和个人路径。
 
-## Development
+<a id="contributing"></a>
 
-Start with the [desktop application](apps/desktop/README.md), [development guide](docs/development.md), and [architecture](docs/architecture.md). Coding agents should follow [AGENTS.md](AGENTS.md).
+## 参与贡献
 
-## Citation
+请阅读[贡献指南](CONTRIBUTING.zh.md)。桌面端的部分实现改编自 [dsh-cn-mirror](packages/skill/tool-cn-mirror/UPSTREAM.md)，遵循其 [MIT 许可](packages/skill/tool-cn-mirror/LICENSE.cn-mirror)。
+
+<a id="development"></a>
+
+## 开发
+
+请参阅[桌面端说明](apps/desktop/README.zh.md)、[开发指南](docs/development.zh.md)和[架构文档](docs/architecture.zh.md)。编码助手请遵循 [AGENTS.md](AGENTS.md)。
+
+<a id="citation"></a>
+
+## 引用
 
 ```bibtex
 @misc{deepseek-harness2026,
@@ -71,8 +89,10 @@ Start with the [desktop application](apps/desktop/README.md), [development guide
 }
 ```
 
-## License
+<a id="license"></a>
+
+## 许可证
 
 [MIT](LICENSE)
 
-Third-party dependencies and their licenses are disclosed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

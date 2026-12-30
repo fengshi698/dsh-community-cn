@@ -57,6 +57,21 @@ function expectUnchangedLinkInput(root: string, input: string): void {
 }
 
 describe('translation link locale validation', () => {
+  it('uses Chinese on the homepage and preserves fragments on links to both README languages', () => {
+    const context = (sourcePath: string) => ({
+      repoRoot: '/', sourcePath, repositoryFileExists: () => true, isTranslationPairSource: () => true,
+    })
+    const chinese = '[运行](../README.md#run)'
+    const english = '[运行](../README.en.md#run)'
+    const legacy = '[运行](../README.zh.md#run)'
+    expect(rewriteTranslationLinkLocales('[Guide](docs/guide.md)', context('README.md')).content).toBe('[Guide](docs/guide.zh.md)')
+    expect(rewriteTranslationLinkLocales(chinese, context('docs/index.md')).content).toBe(english)
+    expect(rewriteTranslationLinkLocales(english, context('docs/index.zh.md')).content).toBe(chinese)
+    expect(translationLinkLocaleViolations(legacy, context('docs/index.zh.md'))).toEqual([])
+    const normalized = [chinese, english, legacy].map(text => normalizeTranslationMarkdownLinks(text, context('docs/index.md')))
+    expect(new Set(normalized).size).toBe(1)
+  })
+
   it('rejects a Chinese link to the English sibling with an exact diagnostic', () => {
     const root = fixture()
     expect(translationLinkLocaleViolations(
