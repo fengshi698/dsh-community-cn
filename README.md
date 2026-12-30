@@ -1,8 +1,8 @@
-# DSH Community
+# DSH Community CN
 
 English | [中文](README.zh.md)
 
-**DSH Community is an independent desktop fork of [DeepSeek Harness 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) for people working on mainland Chinese networks.** It keeps the upstream sign-in, chat, and command approval screens. The community name, icon, profile, and update channel are separate.
+**DSH Community CN is an independent desktop fork of [DeepSeek Harness 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) for people working on mainland Chinese networks.** It keeps the upstream sign-in, chat, and command approval screens. The community name, icon, profile, and update channel are separate.
 
 ## Why this fork exists
 
@@ -34,8 +34,8 @@ This repository provides a **source preview**. The macOS build has been exercise
 To try **DSH Community Preview**, install Git, Node.js 24.22.3, pnpm 11.28.5, and the [native build prerequisites](docs/development.md). Building from source requires separate downloads for dependencies and Electron.
 
 ```sh
-git clone https://github.com/fengshi698/dsh-community.git
-cd dsh-community
+git clone https://github.com/fengshi698/dsh-community-cn.git
+cd dsh-community-cn
 pnpm install --frozen-lockfile
 pnpm run build
 pnpm --dir apps/desktop run start --community
@@ -49,7 +49,7 @@ For the upstream Web UI, run `npx @deepseek-ai/dsh web`, or run `pnpm dsh web` a
 
 ## Community and support
 
-Report problems with this fork in [DSH Community Issues](https://github.com/fengshi698/dsh-community/issues). Include the operating system, CPU architecture, tool, and error message. Remove API keys, private URLs, and personal paths before posting.
+Report problems with this fork in [DSH Community CN Issues](https://github.com/fengshi698/dsh-community-cn/issues). Include the operating system, CPU architecture, tool, and error message. Remove API keys, private URLs, and personal paths before posting.
 
 ## Contributing
 

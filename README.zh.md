@@ -1,8 +1,8 @@
-# DSH Community
+# DSH Community CN
 
 [English](README.md) | 中文
 
-**DSH Community 是基于 [DeepSeek Harness 官方桌面版 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) 独立维护的非官方社区版，面向国内网络环境。** 登录、聊天和命令审批沿用原版交互。社区版有独立的名称、图标、数据目录和更新通道。
+**DSH Community CN 是基于 [DeepSeek Harness 官方桌面版 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) 独立维护的非官方社区版，面向国内网络环境。** 登录、聊天和命令审批沿用原版交互。社区版有独立的名称、图标、数据目录和更新通道。
 
 <a id="why-this-fork-exists"></a>
 
@@ -42,8 +42,8 @@
 如需体验 **DSH Community Preview**，请先安装 Git、Node.js 24.22.3、pnpm 11.28.5，并按[开发指南](docs/development.zh.md)准备系统编译工具。从源码构建仍需单独下载依赖和 Electron。
 
 ```sh
-git clone https://github.com/fengshi698/dsh-community.git
-cd dsh-community
+git clone https://github.com/fengshi698/dsh-community-cn.git
+cd dsh-community-cn
 pnpm install --frozen-lockfile
 pnpm run build
 pnpm --dir apps/desktop run start --community
@@ -61,7 +61,7 @@ pnpm --dir apps/desktop run start --community
 
 ## 社区与支持
 
-社区版遇到问题，请在 [DSH Community Issues](https://github.com/fengshi698/dsh-community/issues) 提交反馈，注明操作系统、处理器架构、工具名称和错误信息。发布前请删去 API Key、私有地址和个人路径。
+社区版遇到问题，请在 [DSH Community CN Issues](https://github.com/fengshi698/dsh-community-cn/issues) 提交反馈，注明操作系统、处理器架构、工具名称和错误信息。发布前请删去 API Key、私有地址和个人路径。
 
 ## 参与贡献
 
