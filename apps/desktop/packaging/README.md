@@ -14,6 +14,7 @@ Build Desktop installers locally or through GitHub Actions on Windows, macOS, or
 
 - [Choose a build path](#choose-a-build)
 - [Release versions](#release-versions)
+- [Community preview installers](#community-preview-installers)
 - [Configuration and local builds](#configuration-and-local-builds)
 - [Linux runner VM operations](#linux-runner-vm)
 - [Windows Actions packaging](#windows-actions)
@@ -70,6 +71,17 @@ pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.202609
 A production release uses the product version and takes no `--build-version`. Use `dshBuildCommit` and `dshBuildDirty` in each artifact manifest to trace the source commit and working tree state.
 
 The installer embeds `DSH_DESKTOP_UPDATE_CHANNEL` (`stable` by default, or `develop` or `nightly`) independently of version and deployment as the packaged channel marker; at runtime, [Desktop settings](../README.md#local-desktop-settings) select the channel, using the develop marker to default to `develop` when no channel is saved and otherwise defaulting to `stable`. Only `nightly` requires unlock eligibility, and publication workflows select target channels independently of this embedded marker. Operators select target channels independently of version suffixes; all three channels accept release and prerelease versions. A stable product can produce a `-test.<date>.<sequence>` build, but that version ranks below the stable base and cannot upgrade an already installed higher version. Keep automatic downgrade disabled; stable corrective releases require a product version bump. CI version selection and publication are documented in [CI publication](../publishing/ci/README.md#package-and-publish).
+
+<a id="community-preview-installers"></a>
+
+## Community preview installers
+
+Run the community command on the native build host. Use `--check` for toolchain preflight. To build the local installer, pass the confirmed test build number with `--build-version`. The preparation tree and unsigned artifacts live in `apps/desktop/.desktop-build/community/preview/targets/<target>`. Community preview packaging runs without release presets or signing credentials and embeds neither an updater feed nor a mandatory update policy. The Mac DMG uses ad hoc application signing. Windows packaging defines the community channel before NSIS reads the installer resources, so the installer and uninstaller use the same channel directory.
+
+```sh
+pnpm run package:community:win --check
+pnpm run package:community:mac --check
+```
 
 <a id="configuration-and-local-builds"></a>
 
@@ -291,6 +303,8 @@ The served `time` is the real packing time, so pnpm 11's default 24-hour `minimu
 ## Runtime file selection and installation checks
 
 Desktop packs workspace packages locally and installs external dependencies through the target's bundled Node and pnpm. [Desktop's file policy](../scripts/runtime-file-policy.ts) then filters the immutable `resources/app.asar/dsh/node_modules` copy before signing and integrity sealing. It omits TypeScript declarations, recognized JavaScript/CSS/TypeScript source maps, TypeScript build caches, Domino's test directory and Yarn development metadata, selected native compiler outputs, and node-pty prebuilds for other platforms. Non-Windows targets also omit `node-pty/third_party/conpty`; Windows targets retain that directory. It preserves runtime JavaScript, target native modules and their DLL/EXE helpers, WASM, unknown assets, licenses, and notices. Dependency manifests pass through electron-builder's metadata cleanup before integrity sealing, so archiving preserves their recorded bytes. The policy does not alter npm tarballs, the bundled package manager, or user-installed plugin files.
+
+The macOS staging inventory omits ordinary, non-executable `.DS_Store` files. Both macOS dsh copy rules omit `.DS_Store` at every depth. The ASAR verifier still checks the complete archived file inventory against the staging descriptor.
 
 The [Electron shell file list](../scripts/electron-builder-config.mjs) excludes recognized JavaScript/CSS/TypeScript source maps and TypeScript build caches from the separate `resources/app.asar/node_modules` dependency collection. These exclusions preserve runtime code, native modules, WASM, data files (including ordinary `.map` assets), licenses, and notices; [shell archive tests](../tests/shell-file-selection.spec.ts) check retained bytes and exclusions.
 

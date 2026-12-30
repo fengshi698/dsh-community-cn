@@ -396,6 +396,9 @@ flowchart LR
   pkg_cordis_host_runner["cordis-host-runner"]
   svc_dynamicCordisRunner["ctx.dynamicCordisRunner<br/>Dynamic Cordis package host runner"]
   svc_cordisInspect["ctx.cordisInspect<br/>Dynamic Cordis inspect registry"]
+  pkg_tool_workspace_dependencies["tool-workspace-dependencies"]
+  svc_workspaceRuntime["ctx.workspaceRuntime<br/>Bundled workspace runtime"]
+  pkg_tool_cn_mirror["tool-cn-mirror"]
   pkg_experimental_liveshare["experimental-liveshare"]
   svc_liveshareShares["ctx.liveshareShares<br/>Owner share management Remote"]
   pkg_action_cards --> svc_actionCards
@@ -597,6 +600,7 @@ flowchart LR
   pkg_text_to_speech_deepseek --> svc_textToSpeech
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_subagent --> svc_subagentModelSelection
+  pkg_tool_workspace_dependencies --> svc_workspaceRuntime
   pkg_tools --> svc_tools
   pkg_typert_registry --> svc_typert
   pkg_upstream_skills --> svc_upstreamSkills
@@ -829,6 +833,7 @@ flowchart LR
   svc_workingDirectory --> pkg_workspace_changes
   svc_workspaceRegistry --> pkg_api_session_controller
   svc_workspaceRegistry --> pkg_api_workspace_controller
+  svc_workspaceRuntime --> pkg_tool_cn_mirror
   svc_worktrees --> pkg_client_ui_worktree
   svc_worktrees --> pkg_experimental_client_ui_forge
   svc_worktrees --> pkg_experimental_tool_worktree
@@ -983,6 +988,7 @@ flowchart LR
 | `ctx.lsp` | `seam` | [`lsp`](../packages/lsp/lsp) | [`lsp-stdio`](../packages/lsp/lsp-stdio) | [`tool-lsp`](../packages/lsp/tool-lsp) | - | Provider registration and selection plus normalized query execution over exactly four operations; the seam offers no protocol escape hatch, so a backend translates into the normalized request and result. |
 | `ctx.dynamicCordisRunner` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | Owns the in-memory definition registry, the vm sandbox for host halves, and the request-run round trip; browser pages reach the same service over the wire through its remote namespace. |
 | `ctx.cordisInspect` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | Registers host inspect providers, mirrors the client provider manifest, and routes client queries through the dynamic Cordis transport. |
+| `ctx.workspaceRuntime` | `service` | [`tool-workspace-dependencies`](../packages/skill/tool-workspace-dependencies) | - | [`tool-cn-mirror`](../packages/skill/tool-cn-mirror) | - | Prepares and shares the configured runtime payload for the workspace dependency tool and local dependency installers. |
 | `ctx.liveshareShares` | `service` | [`experimental-liveshare`](../packages/experimental/liveshare) | - | - | - | Publishes the owner share-management operations as one Typert Remote namespace that the owner client face calls; every method delegates to the same operations the same-origin routes used. |
 
 Maintenance mode: hybrid: services are discovered from Cordis declarations; interface/implementation/consumer roles are classified in `scripts/gen-doc-graphs.ts` with a completeness guard.

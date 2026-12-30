@@ -15,6 +15,7 @@ import { localDragResource } from './file-drag.ts'
 import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
+import { communityToolPatches, communitySetup } from './community-tools.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
     args: process.argv.slice(5),
     allowPositionals: true,
-    options: { 'frame-receiver-path': { type: 'string' } },
+    options: { 'frame-receiver-path': { type: 'string' }, 'community-tools': { type: 'boolean' }, 'dsh-community-smoke': { type: 'string' } },
   })
   const receiverPath = values['frame-receiver-path']
   if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
@@ -55,11 +56,13 @@ async function main(): Promise<void> {
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
+  const setupContext = values['community-tools'] ? communitySetup(values['dsh-community-smoke']) : undefined
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
-    patchFiles: [],
+    patchFiles: communityToolPatches(setupContext !== undefined),
+    ...(setupContext ? { setupContext } : {}),
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(pnpm === undefined ? {} : {
       packageManager: {

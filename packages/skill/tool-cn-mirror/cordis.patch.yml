@@ -1,0 +1,6 @@
+- insert:
+    - id: community-managed-tools
+      name: ./lib/index.js
+      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop' || !ctx.get('communityToolTarget')"
+      config:
+        shellOnly: true

@@ -18,7 +18,14 @@ import type {
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
-  interface Context { deepseekAuth: DeepSeekAuth }
+  interface Context {
+    deepseekAuth: DeepSeekAuth
+    /** Community billing policy. Pending blocks both kinds. The optional fixture accepts one synthetic key. */
+    deepseekAuthBilling?: {
+      (): DeepSeekAuthKind | 'pending'
+      readonly fixture?: { readonly port: number; readonly nonce: string } | undefined
+    }
+  }
 }
 
 /** Base URL of the official DeepSeek API, where `DEEPSEEK_API_KEY` is sent without a connected API-key route. */
@@ -128,7 +135,9 @@ export class DeepSeekAuth extends Service {
    *   billing allows or no allowed kind serves an absolute destination.
    */
   candidates(request: DeepSeekAuthRequest): (DeepSeekAuthCandidate | DeepSeekAuthUnresolved)[] {
-    return this.order(request).filter(kind => request.accepts.includes(kind)).flatMap(kind => this.candidate(kind, request))
+    return this.order(request)
+      .filter(kind => request.accepts.includes(kind) && this.allows(kind))
+      .flatMap(kind => this.candidate(kind, request))
   }
 
   /**
@@ -154,11 +163,20 @@ export class DeepSeekAuth extends Service {
     return undefined
   }
 
+  private allows(kind: DeepSeekAuthKind): boolean {
+    const billing = this.ctx.get('deepseekAuthBilling')?.()
+    return billing === undefined || billing === kind
+  }
+
   /** The kinds the billing tries, in order, before the destination's accepted kinds narrow them. */
   private order(request: DeepSeekAuthRequest): DeepSeekAuthKind[] {
     const billing = request.billing ?? 'auto'
     if (billing !== 'auto') return [billing]
-    switch (this.routeKind(request.route)) {
+    const route = this.routeKind(request.route)
+    const selected = this.ctx.get('deepseekAuthBilling')?.()
+    if (selected === 'pending') return []
+    if (selected !== undefined) return [route ?? selected]
+    switch (route) {
       // A conversation on the account route falls back to the API key.
       case 'account': return ['account', 'api-key']
       case 'api-key': return ['api-key']
@@ -175,6 +193,7 @@ export class DeepSeekAuth extends Service {
       const unresolved = error instanceof DeploymentError ? 'deployment' : 'connection'
       return [{ kind, unresolved, error: error instanceof DeploymentError ? error.cause : error }]
     }
+    const policy = this.ctx.get('deepseekAuthBilling')
     let endpoint: string
     try {
       const deployment = new URL(connection.baseURL)
@@ -184,8 +203,19 @@ export class DeepSeekAuth extends Service {
         if (destination.origin !== deployment.origin || destination.username !== '' || destination.password !== '') return []
         endpoint = request.destination.url
       }
+      if (policy !== undefined) {
+        const fixture = policy.fixture
+        if (fixture === undefined) {
+          const target = new URL(endpoint)
+          if (target.protocol !== 'https:' || target.origin !== OFFICIAL_BASE_URL || target.username || target.password) return []
+          if (connection.baseURL !== OFFICIAL_BASE_URL && connection.baseURL !== OFFICIAL_BASE_URL + '/anthropic') return []
+        } else {
+          const local = 'http://127.0.0.1:' + String(fixture.port)
+          if (kind !== 'api-key' || endpoint !== local || connection.baseURL !== local) return []
+        }
+      }
     } catch (error: unknown) { return [{ kind, unresolved: 'connection', error }] }
-    return [kind === 'api-key' ? this.apiKey(connection, endpoint, request) : this.account(endpoint)]
+    return [kind === 'api-key' ? this.apiKey(connection, endpoint, request, policy?.fixture?.nonce) : this.account(endpoint)]
   }
 
   /** The connection of a kind no model route plugin connected. */
@@ -203,7 +233,9 @@ export class DeepSeekAuth extends Service {
   }
 
   /** The API key read under the connection's reference, sent in the headers the request names. */
-  private apiKey(connection: DeepSeekAuthConnection, endpoint: string, request: DeepSeekAuthRequest): DeepSeekAuthCandidate {
+  private apiKey(
+    connection: DeepSeekAuthConnection, endpoint: string, request: DeepSeekAuthRequest, fixtureNonce: string | undefined,
+  ): DeepSeekAuthCandidate {
     const { ctx } = this
     const reference = connection.reference ?? DEEPSEEK_API_KEY
     const owner = connection.owner ?? request.consumer
@@ -212,8 +244,10 @@ export class DeepSeekAuth extends Service {
       configured: () => credentialRefConfigured(ctx, reference),
       resolve: async (signal) => {
         signal?.throwIfAborted()
+        if (!this.allows('api-key')) return undefined
         const raw = await resolveCredentialRef(ctx, reference)
-        if (raw === undefined) return undefined
+        if (raw === undefined || !this.allows('api-key')) return undefined
+        if (fixtureNonce !== undefined && raw !== 'dsh-smoke-' + fixtureNonce) return undefined
         const checked = normalizeApiKey(raw)
         if (!checked.ok) throw new DeepSeekAuthError(unusableKey(checked.reason, owner, reference), 'INVALID_CREDENTIAL')
         const headers: Record<string, string> = {}
@@ -230,11 +264,12 @@ export class DeepSeekAuth extends Service {
     const { ctx } = this
     return {
       kind: 'account', endpoint,
-      configured: async () => (await ctx.get('deepseekAccount')?.resolveRequestCredential(endpoint)) !== undefined,
+      configured: async () => this.allows('account') && (await ctx.get('deepseekAccount')?.resolveRequestCredential(endpoint)) !== undefined,
       resolve: async (signal) => {
         signal?.throwIfAborted()
+        if (!this.allows('account')) return undefined
         const credential = await ctx.get('deepseekAccount')?.resolveRequestCredential(endpoint)
-        if (credential === undefined) return undefined
+        if (credential === undefined || !this.allows('account')) return undefined
         const { headers, credentialHeaders, revoked } = credential
         return { kind: 'account', endpoint, headers, credentialHeaders, revoked, reject: () => credential.reject() }
       },

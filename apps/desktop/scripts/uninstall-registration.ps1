@@ -7,6 +7,7 @@ param([Parameter(Mandatory)][string]$Directory,
     [Parameter(Mandatory)][string]$ReportPath,
     [string]$MutexName,
     [switch]$UnownedOnly,
+    [switch]$SkipCommand,
     [string]$UnownedMarker,
     [string]$DesktopLink,
     [string]$StartMenuLink,
@@ -14,29 +15,31 @@ param([Parameter(Mandatory)][string]$Directory,
     [string]$LegacyUninstallKey,
     [string]$UninstallerName)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'command-path.ps1')
 $failures = [Collections.Generic.List[string]]::new()
-try {
-    if (-not $MutexName -or $MutexName -eq 'default') {
-        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $MutexName = 'Global\DeepSeekHarness.Command.' + $sid
-    }
-    $options = @{ EnvironmentKey=$EnvironmentKey; OwnerKey=$OwnerKey; MachinePath=''; MutexName=$MutexName }
-    $command = Join-Path $Directory 'resources\runtime\cli\bin'
-    $state = Invoke-DshCommandPath -Request @{operation='inspect'; directory=$command} @options
-    if ($UnownedOnly) {
-        if (-not $state.ownedDirectory) {
-            [void](Invoke-DshCommandPath -Request @{operation='remove'; directory=$command; expected=$state.fingerprint} @options -RemovedInstallation $Directory)
-            Send-DshCommandEnvironmentChange
+if (-not $SkipCommand) {
+    . (Join-Path $PSScriptRoot 'command-path.ps1')
+    try {
+        if (-not $MutexName -or $MutexName -eq 'default') {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $MutexName = 'Global\DeepSeekHarness.Command.' + $sid
         }
-    } elseif ($state.managed) {
-        [void](Invoke-DshCommandPath -Request @{operation='remove'; directory=$command; expected=$state.fingerprint} @options)
-        Send-DshCommandEnvironmentChange
-    } elseif (-not $state.ownedDirectory -and $UnownedMarker) {
-        [IO.File]::WriteAllText($UnownedMarker, '')
+        $options = @{ EnvironmentKey=$EnvironmentKey; OwnerKey=$OwnerKey; MachinePath=''; MutexName=$MutexName }
+        $command = Join-Path $Directory 'resources\runtime\cli\bin'
+        $state = Invoke-DshCommandPath -Request @{operation='inspect'; directory=$command} @options
+        if ($UnownedOnly) {
+            if (-not $state.ownedDirectory) {
+                [void](Invoke-DshCommandPath -Request @{operation='remove'; directory=$command; expected=$state.fingerprint} @options -RemovedInstallation $Directory)
+                Send-DshCommandEnvironmentChange
+            }
+        } elseif ($state.managed) {
+            [void](Invoke-DshCommandPath -Request @{operation='remove'; directory=$command; expected=$state.fingerprint} @options)
+            Send-DshCommandEnvironmentChange
+        } elseif (-not $state.ownedDirectory -and $UnownedMarker) {
+            [IO.File]::WriteAllText($UnownedMarker, '')
+        }
+    } catch {
+        $failures.Add("[unverified] Remove owned command registration`r`nHKCU\$EnvironmentKey [Path]`r`nHKCU\$OwnerKey`r`nCode: $($_.Exception.HResult)`r`nReason: $($_.Exception.Message)")
     }
-} catch {
-    $failures.Add("[unverified] Remove owned command registration`r`nHKCU\$EnvironmentKey [Path]`r`nHKCU\$OwnerKey`r`nCode: $($_.Exception.HResult)`r`nReason: $($_.Exception.Message)")
 }
 if (-not $UnownedOnly) { try {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($ProtocolKey + '\shell\open\command')

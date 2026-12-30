@@ -1260,6 +1260,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Registers host inspect providers, mirrors the client provider manifest, and routes client queries through the dynamic Cordis transport.',
   },
   {
+    key: 'workspaceRuntime',
+    pkg: 'tool-workspace-dependencies',
+    title: 'Bundled workspace runtime',
+    mode: 'service',
+    consumers: ['tool-cn-mirror'],
+    note: 'Prepares and shares the configured runtime payload for the workspace dependency tool and local dependency installers.',
+  },
+  {
     key: 'liveshareShares',
     pkg: 'experimental-liveshare',
     title: 'Owner share management Remote',

@@ -588,8 +588,9 @@ export function apply(ctx: Context, config: Config = {}): void {
         const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
         const workdir = resolveWorkdir(args.workdir, cwd)
         const dshEnv = ctx.shellEnv.collect(exec)
+        const resolve = ctx.get('localShellCommand')
         const request: ShellExecRequest = {
-          command: args.command,
+          command: resolve ? await resolve(args.command, exec) : args.command,
           ...workdir !== undefined ? { workdir } : {},
           ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
           dshEnv,

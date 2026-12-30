@@ -61,12 +61,40 @@ export function desktopTargetPlatform<T extends DesktopBuildTarget>(target: T): 
 export function preparedElectronExecutable(directory: string, platform: 'darwin' | 'linux' | 'win32'): string
 
 /**
+ * Resolve the naming values consumed by electron-builder and artifact readers.
+ * @param environment Selected packaging environment.
+ * @returns Application name and artifact filename prefix.
+ */
+export function desktopBuildProduct(environment: NodeJS.ProcessEnv): { productName: string, artifactPrefix: string }
+
+/**
+ * Build the common artifact basename or electron-builder filename template.
+ * @param environment Selected packaging environment.
+ * @param version Product build version or builder placeholder.
+ * @param platform Artifact platform or builder placeholder.
+ * @param arch Artifact architecture or builder placeholder.
+ * @param suffix Output-mode suffix.
+ * @returns Basename without its format extension.
+ */
+export function desktopArtifactBasename(environment: NodeJS.ProcessEnv, version: string, platform: string, arch: string, suffix?: string): string
+
+/**
+ * Locate the macOS directory build for installer assembly and signature verification.
+ * @param artifacts Target artifact output directory.
+ * @param target macOS build target.
+ * @param environment Selected packaging environment.
+ * @returns Application bundle path.
+ */
+export function unpackedMacApplicationPath(artifacts: string, target: 'mac-arm64' | 'mac-x64', environment: NodeJS.ProcessEnv): string
+
+/**
  * Locate the executable and resources installed by electron-builder's directory target.
  * @param artifacts Target artifact output directory.
  * @param target Desktop build target.
+ * @param environment Selected packaging environment.
  * @returns Paths used to smoke the assembled application.
  */
-export function unpackedDesktopPaths(artifacts: string, target: DesktopBuildTarget): { executable: string, resources: string }
+export function unpackedDesktopPaths(artifacts: string, target: DesktopBuildTarget, environment?: NodeJS.ProcessEnv): { executable: string, resources: string }
 
 /**
  * Resolve the paths owned by the target selected in a packaging environment.

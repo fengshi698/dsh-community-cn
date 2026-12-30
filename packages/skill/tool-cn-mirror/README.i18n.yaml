@@ -1,0 +1,79 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/skill/tool-cn-mirror/README.md
+/:
+  en: a6f011a6a70d5a16
+  zh: 355c02854ed1f369
+/deepseek-ai-dsh-tool-cn-mirror:
+  en: b42bdc04f36411dc
+  zh: 37a7269f7252ba11
+/deepseek-ai-dsh-tool-cn-mirror/summary:
+  en: c3de250a7534acf6
+  zh: 4f20a7ebfbd543b1
+/deepseek-ai-dsh-tool-cn-mirror/table-of-contents:
+  en: 2a612a6dc8bec28f
+  zh: c31a398571672690
+/deepseek-ai-dsh-tool-cn-mirror/catalog-selection:
+  en: f595a6bda8646fc6
+  zh: 3fe4620d8ff7f2ec
+/deepseek-ai-dsh-tool-cn-mirror/downloads:
+  en: b2cb7b7b286067a3
+  zh: 6661f463106121b5
+/deepseek-ai-dsh-tool-cn-mirror/staging:
+  en: e5fb72b6b42eaa00
+  zh: df83648daf8a7a5b
+/deepseek-ai-dsh-tool-cn-mirror/managed-installations:
+  en: 10ce79d6516cd976
+  zh: f3270d5630a2e22b
+/deepseek-ai-dsh-tool-cn-mirror/desktop-tools:
+  en: 6e68c771668c13e9
+  zh: 2bda01187cd2dc56
+/deepseek-ai-dsh-tool-cn-mirror/desktop-tools/public-github-files:
+  en: ed0c970b25be4691
+  zh: 01a74cda6101f6c4
+/deepseek-ai-dsh-tool-cn-mirror/desktop-tools/public-github-cloning:
+  en: 28811cd6dd1d6619
+  zh: a26527e2f144cead
+/deepseek-ai-dsh-tool-cn-mirror/desktop-tools/public-python-wheels:
+  en: 2baf24533809ebc8
+  zh: 76b91ea3694c5be9
+/deepseek-ai-dsh-tool-cn-mirror/desktop-tools/video-compression:
+  en: 85c89fa013456926
+  zh: 45a02e9ea429f4fa
+/deepseek-ai-dsh-tool-cn-mirror/public-pnpm-installation:
+  en: e6855c4cdb75294a
+  zh: df1842584c8a8cd3
+/deepseek-ai-dsh-tool-cn-mirror/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-schema:
+  en: e4c7376d4f29dbd5
+  zh: d18677364e8fe82c
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-schema/what-the-model-sees:
+  en: f1869918bee25925
+  zh: 90c4e2b8f3622c70
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-schema/token-effect:
+  en: 3331d35fbea0aa9b
+  zh: 2b11244c981cdfa6
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-schema/kv-cache-effect:
+  en: 25e0ab753d4f2ab5
+  zh: 23caf2afa81e528b
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-result:
+  en: f8ffc2b983f05ffc
+  zh: 8573891441963be4
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-result/what-the-model-sees:
+  en: c126a81936231354
+  zh: bc6cf52a4b12aab7
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-result/token-effect:
+  en: d09efab9b1c0024c
+  zh: f400cdfadd3e4d41
+/deepseek-ai-dsh-tool-cn-mirror/model-experience/tool-result/kv-cache-effect:
+  en: 5727549588f76144
+  zh: 88e965652f13449a
+/deepseek-ai-dsh-tool-cn-mirror/known-limitations-and-deferred-work:
+  en: 67dbe5485d4ce2ba
+  zh: b0d4c8c821ff07a1
+/deepseek-ai-dsh-tool-cn-mirror/known-limitations-and-deferred-work/dev-note:
+  en: e302a6bb8011d60d
+  zh: 27b1e7b0cb7d23cd

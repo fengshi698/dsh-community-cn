@@ -2,13 +2,18 @@
 !include "${__FILEDIR__}\restart-banner.nsh"
 !include "FileFunc.nsh"
 !define INSTALLER_SOURCE_DIR "${__FILEDIR__}\..\installer"
+!ifdef DSH_COMMUNITY_CHANNEL
+  !define INSTALLER_TARGETS_DIR "${__FILEDIR__}\..\.desktop-build\community\${DSH_COMMUNITY_CHANNEL}\targets"
+!else
+  !define INSTALLER_TARGETS_DIR "${__FILEDIR__}\..\.desktop-build\targets"
+!endif
 !ifdef APP_ARM64 & APP_64
   !error "Windows installers require exactly one target architecture"
 !endif
 !ifdef APP_ARM64
-  !define /ifndef INSTALLER_BUILD_DIR "${__FILEDIR__}\..\.desktop-build\targets\win-arm64\installer-ui"
+  !define /ifndef INSTALLER_BUILD_DIR "${INSTALLER_TARGETS_DIR}\win-arm64\installer-ui"
 !else ifdef APP_64
-  !define /ifndef INSTALLER_BUILD_DIR "${__FILEDIR__}\..\.desktop-build\targets\win-x64\installer-ui"
+  !define /ifndef INSTALLER_BUILD_DIR "${INSTALLER_TARGETS_DIR}\win-x64\installer-ui"
 !else
   !error "Windows installers require APP_64 or APP_ARM64"
 !endif

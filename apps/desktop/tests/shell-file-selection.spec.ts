@@ -162,3 +162,34 @@ it.each([
     expect(await readFile(join(resources, 'app.asar.unpacked', path), 'utf8')).toBe(path)
   }
 })
+
+it.each([
+  ['darwin', 'arm64', false], ['win32', 'x64', true], ['linux', 'x64', true],
+] as const)('matches Finder metadata at each depth of both %s/%s dsh inputs', async (platform, arch, includeFinderMetadata) => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-dsh-files-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const source = join(root, 'prepared')
+  for (const directory of [source, join(source, 'node_modules'), join(source, 'node_modules', '@fixture')]) {
+    await mkdir(directory, { recursive: true })
+    for (const name of ['.DS_Store', '.DS_Store.backup']) await writeFile(join(directory, name), 'fixture')
+  }
+  const config = createElectronBuilderConfig({
+    DSH_DESKTOP_APP_ID: 'com.example.dsh-files', DSH_DESKTOP_UNSIGNED: '1',
+    DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+    DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+  }, platform, arch, source)
+  const destination = join(root, 'out', 'app')
+  const spec: Configuration = { files: config.files.map(file => typeof file === 'string' ? file : { ...file, filter: [...file.filter] }) }
+  const matchers = getFileMatchers(spec, 'files', destination, {
+    defaultSrc: root, globalOutDir: join(root, 'out'), customBuildOptions: {}, macroExpander: value => value,
+  })!
+  for (const from of [source, join(source, 'node_modules')]) {
+    const filter = matchers.find(matcher => matcher.from === from)!.createFilter()
+    for (const directory of [from, join(source, 'node_modules', '@fixture')]) {
+      const finderMetadata = join(directory, '.DS_Store')
+      const retained = join(directory, '.DS_Store.backup')
+      expect(filter(finderMetadata, await lstat(finderMetadata))).toBe(includeFinderMetadata)
+      expect(filter(retained, await lstat(retained))).toBe(true)
+    }
+  }
+})

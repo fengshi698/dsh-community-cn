@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for channels.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/community/channels.md
+/community-distribution-channels:
+  en: d01c779020cad6bf
+  zh: 86534d4822d6158c
+/community-distribution-channels/summary:
+  en: efa705035453f792
+  zh: 822306db51bc90a8
+/community-distribution-channels/candidate-hosts:
+  en: 257653fffdfde000
+  zh: 3cf7820c4dc447ac
+/community-distribution-channels/check-an-artifact:
+  en: 808340abe45c9bb2
+  zh: 24ca4dbeaedfe5ed

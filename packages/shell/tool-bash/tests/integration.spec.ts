@@ -97,6 +97,25 @@ async function pollUntil(predicate: () => boolean, timeoutMs = 5_000): Promise<v
 }
 
 describe('bash tool through the agent loop', () => {
+  it('resolves the executable once while keeping the original command in the conversation', async () => {
+    const args = { command: 'example-tool --version', description: 'inspect version' }
+    const ctx = await harness(new MockAdapter([toolCallResponse('call-1', 'bash', args), textResponse('Done.')]))
+    try {
+      const resolve = vi.fn(async (command: string) => command === args.command ? 'echo resolved-version' : command)
+      ctx.provide('localShellCommand', resolve)
+      const agent = await createTestAgent(ctx, brandString<SessionId>('it-resolve'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'check the version' }], source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+      const log = events(agent)
+      expect(resolve).toHaveBeenCalledOnce()
+      expect(log.filter(event => event.type === 'tool/call')).toHaveLength(1)
+      expect(JSON.parse(findEvent(log, 'tool/call').data.arguments)).toEqual(args)
+      expect(resultText(findEvent(log, 'tool/result'))).toBe('resolved-version\n')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('logs the real nested shell launch directory after the Session changes directories again', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-nested-bash-cwd-')))
     dirs.push(root)

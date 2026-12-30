@@ -8,6 +8,23 @@
 export function localUnsignedPackageEnvironment(environment?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
 
 /**
+ * Select credentials-free community preview defaults for an explicit packaging target.
+ * @param parent Parent environment supplying tools and download connectivity.
+ * @param target Community preview target.
+ * @returns Target-specific child environment with community identity and no release configuration.
+ */
+export function communityBuildEnv(parent: NodeJS.ProcessEnv, target: 'win-x64' | 'mac-arm64'): NodeJS.ProcessEnv
+
+/**
+ * @param parent Build tools and absolute community configuration path.
+ * @param target Native target.
+ * @param channel Explicit signing channel.
+ * @param version Reviewed version.
+ * @returns Approved community signing environment or throws before signing.
+ */
+export function signedCommunityBuildEnv(parent: NodeJS.ProcessEnv, target: 'win-x64' | 'mac-arm64', channel: 'preview' | 'stable', version: string): NodeJS.ProcessEnv
+
+/**
  * Read a machine preset when selected, otherwise the target's required dotenv; no ambient release fallback.
  * PACKAGE_TEST_RELEASE_ID overrides the test preset only; blank retains its configured ID.
  * PACKAGE_MACOS_ZIP_COMPRESSION_LEVEL overrides the Mac file setting with 3 or 7; an empty value is invalid.
@@ -36,5 +53,5 @@ export function loadDesktopPackageEnvironment(
 export function validateDesktopPackageEnvironment(
   environment: NodeJS.ProcessEnv,
   target: { platform: 'win32' | 'darwin' | 'linux', arch: string },
-  options?: { unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean },
+  options?: { unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean, channel?: string | undefined },
 ): void

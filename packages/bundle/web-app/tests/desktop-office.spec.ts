@@ -1,9 +1,11 @@
 /** Web application Office rows over a real Loader tree: skills, profile gating, Python, preset Office tools, and failure containment. */
 
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, sep } from 'node:path'
+import { delimiter, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
@@ -35,6 +37,7 @@ vi.mock('@deepseek-ai/dsh-office-kit/src/locate.ts', async (original) => {
   return { ...actual, resolveKitModule: vi.fn(() => ({ kind: 'missing', error: new Error('Cannot find package') })) }
 })
 
+const exec = promisify(execFile)
 const assets = fileURLToPath(new URL('../../../skill/skill-office/assets/', import.meta.url))
 const names = ['office']
 const ROWS = ['office-kit', 'tool-document', 'workspace-dependencies', 'skill-office']
@@ -130,6 +133,8 @@ it('mounts packaged Desktop skills with the primary runtime Python beside the Of
   expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(names)
   expect((await ctx.skills.get('office'))?.resourceBase).toEqual({ kind: 'directory', path: join(assets, 'office').split(sep).join('/') })
   expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual([...OFFICE_TOOLS, 'load_workspace_dependencies'])
+  expect(ctx.get('workspaceRuntime')).toBeDefined()
+  await expect(stat(join(root, 'home', 'dsh-runtimes', 'dsh-primary-runtime'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(ctx.officeKit.outputDirectory).toBe(join(root, 'home', 'office-kit', 'outputs'))
   const office = (await ctx.skills.get('office'))?.content
   expect(office).toMatch(/## Python environment\n\n.*`load_workspace_dependencies`/u)
@@ -171,6 +176,7 @@ it('mounts Office skills with packaged defaults and the user Python outside the 
   expect(ctx.loader.resolve('skill-office').disabled).toBe(false)
   expect(ctx.loader.resolve('skill-office').fiber?.effectiveConfig).toStrictEqual({ pythonEnvironment: 'user' })
   expect(ctx.loader.resolve('workspace-dependencies').disabled).toBe(true)
+  expect(ctx.get('workspaceRuntime')).toBeUndefined()
   expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(names)
   expect((await ctx.skills.get('office'))?.resourceBase).toEqual({ kind: 'directory', path: join(assets, 'office').split(sep).join('/') })
   const office = (await ctx.skills.get('office'))?.content
@@ -184,6 +190,7 @@ it('mounts packaged Office skills with the user Python in a Desktop profile laun
   // Both rows evaluate their expressions without a TypeError and validate their configuration.
   await ctx.loader.resolve('skill-office').fiber!.await()
   expect(ctx.loader.resolve('workspace-dependencies').disabled).toBe(true)
+  expect(ctx.get('workspaceRuntime')).toBeUndefined()
   expect(ctx.loader.resolve('workspace-dependencies').fiber).toBeUndefined()
   expect(ctx.loader.resolve('skill-office').fiber?.effectiveConfig).toStrictEqual({ pythonEnvironment: 'user' })
   expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(names)
@@ -198,6 +205,7 @@ it('treats an empty primary runtime variable as unset in the Desktop profile', a
   const { ctx } = await boot('desktop', () => '')
   await ctx.loader.resolve('skill-office').fiber!.await()
   expect(ctx.loader.resolve('workspace-dependencies').disabled).toBe(true)
+  expect(ctx.get('workspaceRuntime')).toBeUndefined()
   expect(ctx.loader.resolve('skill-office').fiber?.effectiveConfig).toStrictEqual({ pythonEnvironment: 'user' })
   expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(names)
 })
@@ -205,6 +213,7 @@ it('treats an empty primary runtime variable as unset in the Desktop profile', a
 it('fails only the dependency-query row when the carrier supplies an unusable primary runtime path', async () => {
   const { ctx } = await boot('desktop', () => 'primary-runtime')
   await expect(ctx.loader.resolve('workspace-dependencies').fiber!.await()).rejects.toThrow('absolute')
+  expect(ctx.get('workspaceRuntime')).toBeUndefined()
   await ctx.loader.resolve('skill-office').fiber!.await()
   expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(names)
   expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual(OFFICE_TOOLS)
@@ -216,3 +225,46 @@ it('removes the Office tools when their row is disposed', async () => {
   await ctx.loader.resolve('tool-document').fiber!.dispose()
   for (const name of OFFICE_TOOLS) expect(ctx.tools.get(name)).toBeUndefined()
 })
+
+// This opt-in exercises the target-native payload built by prepare:primary-runtime.
+const realRuntime = process.env.DSH_TEST_PRIMARY_RUNTIME
+it.skipIf(!realRuntime)('runs bundled Office libraries and pnpm from the Desktop runtime on first and later calls', async () => {
+  const { ctx, root, workspace } = await boot('desktop', () => realRuntime)
+  const installed = join(root, 'home', 'dsh-runtimes', 'dsh-primary-runtime')
+  await expect(stat(installed)).rejects.toMatchObject({ code: 'ENOENT' })
+  const runtime = ctx.workspaceRuntime
+  const first = runtime.ensure()
+  expect(runtime.ensure()).toBe(first)
+  const paths = await first
+  const manifest = await WorkspaceDependencies.readPrimaryRuntime(installed)
+  expect(paths.python).toBe(join(installed, 'dependencies', 'python', ...(process.platform === 'win32' ? ['python.exe'] : ['bin', 'python3'])))
+  expect(paths.node).toBe(join(installed, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'))
+  expect(paths.pnpm).toBe(join(installed, 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))
+  const env = {
+    HOME: workspace, USERPROFILE: workspace, SystemRoot: process.env.SystemRoot,
+    PATH: [dirname(paths.python), dirname(paths.node!)].join(delimiter),
+  }
+  const script = [
+    'import sys',
+    'from PIL import Image',
+    'from openpyxl import Workbook, load_workbook',
+    'book = Workbook()',
+    'book.active.append([19, 23])',
+    'book.save("values.xlsx")',
+    'with open("values.xlsx", "rb") as file:',
+    '    saved = load_workbook(file, read_only=True)',
+    '    print(sum(next(saved.active.values)))',
+    '    saved.close()',
+    'Image.new("RGB", (2, 3), (19, 23, 42)).save("image.png")',
+    'with Image.open("image.png") as image:',
+    '    print(*image.size, *image.getpixel((0, 0)))',
+    'print(sys.executable)',
+  ].join('\n')
+  for (const attempt of [1, 2]) {
+    expect(await runtime.ensure()).toBe(paths)
+    const { stdout } = await exec(paths.python, ['-I', '-c', script], { cwd: workspace, env, timeout: 15_000 })
+    expect(stdout.trim().split(/\r?\n/u), `Office output on call ${attempt}`).toEqual(['42', '2 3 19 23 42', paths.python])
+    const pnpm = await exec(paths.node!, [paths.pnpm!, '--version'], { cwd: workspace, env, timeout: 15_000 })
+    expect(pnpm.stdout.trim()).toBe(manifest.pnpm)
+  }
+}, 120_000)

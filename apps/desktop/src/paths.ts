@@ -3,15 +3,15 @@
 import { join } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
-/** Stable desktop installation paths under the shared Harness home. */
+/** Stable desktop installation paths under the selected Harness home. */
 export interface DesktopPaths {
   readonly profile: string
   readonly lock: string
 }
 
 /**
- * Resolve every Electron-owned path without changing the shared data roots.
- * @param dshHome - Harness home shared with npm-installed dsh.
+ * Resolve Desktop profile paths without moving or modifying the selected home.
+ * @param dshHome - Harness home selected by the launcher, shared with npm-installed dsh by default.
  * @returns immutable desktop path set.
  */
 export function resolveDesktopPaths(dshHome: string = resolveDshHome()): DesktopPaths {

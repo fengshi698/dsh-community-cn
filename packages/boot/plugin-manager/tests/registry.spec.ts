@@ -68,6 +68,14 @@ describe('registryPlan', () => {
     expect(registryPlan(undefined, { registry: null, fallbackRegistries: [MIRROR, CORP], resolved: MIRROR })).toEqual([null, CORP])
   })
 
+  it('uses only the explicitly configured registry for private requests and leaves community public routing separate', () => {
+    const privateConfig = { registry: null, fallbackRegistries: [MIRROR], resolved: CORP }
+    expect(registryPlan(undefined, privateConfig)).toEqual([null])
+    expect(registryPlan(CORP, privateConfig)).toEqual([CORP])
+    const communityConfig = { registry: OFFICIAL_NPM_REGISTRY, fallbackRegistries: [MIRROR], resolved: OFFICIAL_NPM_REGISTRY }
+    expect(registryPlan(MIRROR, communityConfig)).toEqual([MIRROR, OFFICIAL_NPM_REGISTRY])
+  })
+
   it('lists each registry once', () => {
     expect(registryPlan(undefined, { registry: MIRROR, fallbackRegistries: [MIRROR, CORP], resolved: OFFICIAL_NPM_REGISTRY }))
       .toEqual([MIRROR, CORP])

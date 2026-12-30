@@ -1,7 +1,10 @@
 /** Harness home and persistent Electron browser data for unpackaged Desktop launches. */
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { defaultDshHome, DSH_HOME_ENV, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+
+import { communityIdentity, communityPaths } from '../src/community.ts'
 
 /** Development state locations selected for one launch. */
 export interface DevelopmentState {
@@ -80,22 +83,34 @@ function selectHome(local: string, home: string, userDataDirs: readonly string[]
   return home
 }
 
+function developmentAppData(environment: NodeJS.ProcessEnv): string {
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support')
+  if (process.platform === 'win32') return environment.APPDATA ?? join(homedir(), 'AppData', 'Roaming')
+  const config = environment.XDG_CONFIG_HOME
+  return config && isAbsolute(config) ? config : join(homedir(), '.config')
+}
+
 /**
  * Resolve development state. Browser data and the local development home live under `.desktop-dev`, which `pnpm run clean` keeps;
  * a missing one receives the state an earlier launcher left under `.desktop-build/development` unless a running Harness Dev still
  * owns that browser profile. Without `DSH_HOME`, the Harness home is the default home, into which a nonempty local home moves while
  * the default home is missing or empty; when both hold data, the local home stays in use.
  * A nonblank `DSH_HOME` resolves as in every other mode, and `DSH_HOME` and `DSH_DESKTOP_USER_DATA_DIR` move nothing.
+ * Community builds use their channel directories without migrating any development or official state.
  * @param appRoot - Desktop application directory.
  * @param environment - Launch environment with optional location overrides.
  * @param defaultHome - Harness home used without `DSH_HOME`.
+ * @param appData - Platform application data root for community development.
  * @returns Harness home and Electron user-data directories.
  */
 export function prepareDevelopmentState(
   appRoot: string,
   environment: NodeJS.ProcessEnv = process.env,
   defaultHome: string = defaultDshHome(),
+  appData?: string,
 ): DevelopmentState {
+  const community = communityIdentity(environment.DSH_DESKTOP_APP_ID)
+  if (community !== undefined) return communityPaths(appData ?? developmentAppData(environment), community.channel)
   const legacyRoot = join(appRoot, '.desktop-build', 'development')
   const select = (override: string | undefined, name: string): string => {
     if (override !== undefined) return resolve(override)

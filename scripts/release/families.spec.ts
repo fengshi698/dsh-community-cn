@@ -71,6 +71,13 @@ describe('release families', () => {
       .map(({ directory, name }) => ({ directory, name }))).toEqual(expected)
   })
 
+  it('excludes the community tool from the DSH publication order', () => {
+    const root = resolve(import.meta.dirname, '../..')
+    const dsh = releaseFamily('dsh')
+    expect(dsh.publishOrder(dsh.members(root)).order.map(member => member.name))
+      .not.toContain('@deepseek-ai/dsh-tool-cn-mirror')
+  })
+
   it('excludes private applications from the publish set', () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-release-private-'))
     roots.push(root)

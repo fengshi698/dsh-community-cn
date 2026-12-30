@@ -138,3 +138,11 @@ export function assertDesktopSender(event: IpcMainInvokeEvent, hostnames: readon
     throw new Error('dsh desktop: rejected IPC from an unowned renderer')
   }
 }
+
+/**
+ * @param frame - Current top-level Desktop frame.
+ * @returns Whether the document belongs to the workspace application.
+ */
+export function isDesktopApplicationFrame(frame: { readonly url: string }): boolean {
+  return frame.url.startsWith(SCHEME + '://app/')
+}

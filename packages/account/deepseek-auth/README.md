@@ -99,6 +99,8 @@ The service calls the function for each request, so a settings change reaches th
 
 A key is read through the credentials service when one is mounted and through the launch environment otherwise, as [`dsh-credentials`](../../credentials/credentials/README.md) defines for references.
 
+Normal community Desktop launches use the same credential selection rules. Only the isolated packaging test uses `deepseekAuthBilling` to restrict a disposable test key to its designated loopback endpoint.
+
 ### What can go wrong
 
 - `authorize()` returns `undefined` when no candidate has a credential. The consumer words the failure; `candidates()` supplies the kinds and the key reference to name.

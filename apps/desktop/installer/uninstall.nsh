@@ -1,7 +1,10 @@
 ; Electron user data and updater downloads leave with the application; the Harness home is never touched.
 !include FileFunc.nsh
+!define /ifndef DSH_ROAMING_DATA_ROOT "$APPDATA"
+!define /ifndef DSH_LOCAL_DATA_ROOT "$LOCALAPPDATA"
 Var UnTarget
 Var UnHome
+Var UnSkipCommand
 Var UnSession
 Var UnDirectoryOnly
 Var UnReportPath
@@ -34,7 +37,11 @@ Function un.BeginCleanup
   InitPluginsDir
   File "/oname=$PLUGINSDIR\window-frame.dll" "${INSTALLER_BUILD_DIR}\window-frame.dll"
   System::Call 'kernel32::GetCurrentProcessId() i.r0'
-  StrCpy $UnReportPath "$TEMP\DeepSeek-Harness-uninstall-$0.txt"
+  !ifdef DSH_COMMUNITY_CHANNEL
+    StrCpy $UnReportPath "$TEMP\DSH-Community-${DSH_COMMUNITY_CHANNEL}-uninstall-$0.txt"
+  !else
+    StrCpy $UnReportPath "$TEMP\DeepSeek-Harness-uninstall-$0.txt"
+  !endif
   System::Call '$PLUGINSDIR\window-frame.dll::UninstallBegin(w "$UnReportPath") p.r0 ?c'
   StrCpy $UnSession $0
   ${If} $UnSession == 0
@@ -42,7 +49,11 @@ Function un.BeginCleanup
     SetErrorLevel 2
     Quit
   ${EndIf}
-  ReadEnvStr $UnHome DSH_HOME
+  !ifdef DSH_COMMUNITY_CHANNEL
+    StrCpy $UnHome "${DSH_ROAMING_DATA_ROOT}\DSHCommunity\${DSH_COMMUNITY_CHANNEL}\home"
+  !else
+    ReadEnvStr $UnHome DSH_HOME
+  !endif
   System::Call '$PLUGINSDIR\window-frame.dll::UninstallPrepare(p $UnSession, w "$INSTDIR", w "$UnHome") i.r0 ?c'
   ${If} $0 != 0
     StrCpy $UnMode 4
@@ -126,18 +137,24 @@ Function un.CleanData
   ${IfNot} ${Errors}
     Return
   ${EndIf}
-  ; Only a DSH_HOME published as a Windows environment variable is visible here.
-  ReadEnvStr $UnHome DSH_HOME
-  ClearErrors
-  StrCpy $UnTarget "$APPDATA\${PRODUCT_FILENAME}"
-  Call un.RemoveData
-  !ifdef APP_PACKAGE_NAME
-    ; Electron derives user data from the package name; a scoped name nests it one directory deeper.
-    StrCpy $UnTarget "$APPDATA\${APP_PACKAGE_NAME}"
+  !ifdef DSH_COMMUNITY_CHANNEL
+    StrCpy $UnTarget "${DSH_ROAMING_DATA_ROOT}\DSHCommunity\${DSH_COMMUNITY_CHANNEL}\electron"
     Call un.RemoveData
-    System::Call '$PLUGINSDIR\window-frame.dll::UninstallRemoveEmptyParents(w "$UnTarget", w "$APPDATA") ?c'
+    StrCpy $UnTarget "${DSH_LOCAL_DATA_ROOT}\${DSH_COMMUNITY_CACHE}"
+  !else
+    ; Only a DSH_HOME published as a Windows environment variable is visible here.
+    ReadEnvStr $UnHome DSH_HOME
+    ClearErrors
+    StrCpy $UnTarget "${DSH_ROAMING_DATA_ROOT}\${PRODUCT_FILENAME}"
+    Call un.RemoveData
+    !ifdef APP_PACKAGE_NAME
+      ; Electron derives user data from the package name; a scoped name nests it one directory deeper.
+      StrCpy $UnTarget "${DSH_ROAMING_DATA_ROOT}\${APP_PACKAGE_NAME}"
+      Call un.RemoveData
+      System::Call '$PLUGINSDIR\window-frame.dll::UninstallRemoveEmptyParents(w "$UnTarget", w "${DSH_ROAMING_DATA_ROOT}") ?c'
+    !endif
+    StrCpy $UnTarget "${DSH_LOCAL_DATA_ROOT}\${DSH_UPDATER_CACHE_NAME}"
   !endif
-  StrCpy $UnTarget "$LOCALAPPDATA\${DSH_UPDATER_CACHE_NAME}"
   Call un.RemoveData
 FunctionEnd
 
@@ -176,10 +193,15 @@ FunctionEnd
 
 Function un.RunRegistrationCleanup
   InitPluginsDir
-  File /oname=$PLUGINSDIR\command-path.ps1 "${__FILEDIR__}\..\scripts\command-path.ps1"
+  !ifndef DSH_COMMUNITY_CHANNEL
+    File /oname=$PLUGINSDIR\command-path.ps1 "${__FILEDIR__}\..\scripts\command-path.ps1"
+  !endif
   File /oname=$PLUGINSDIR\uninstall-registration.ps1 "${__FILEDIR__}\..\scripts\uninstall-registration.ps1"
   Delete "$PLUGINSDIR\registration-report.txt"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall-registration.ps1" -Directory "$INSTDIR" -ExecutableName "${APP_EXECUTABLE_FILENAME}" -EnvironmentKey "${DSH_COMMAND_ENVIRONMENT_KEY}" -OwnerKey "${DSH_COMMAND_OWNER_KEY}" -ProtocolKey "${DSH_PROTOCOL_KEY}" -ReportPath "$PLUGINSDIR\registration-report.txt" -MutexName "${DSH_COMMAND_MUTEX}" -UnownedMarker "$PLUGINSDIR\unowned-path" $UnRegistrationArguments'
+  !ifdef DSH_COMMUNITY_CHANNEL
+    StrCpy $UnSkipCommand "-SkipCommand"
+  !endif
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall-registration.ps1" -Directory "$INSTDIR" -ExecutableName "${APP_EXECUTABLE_FILENAME}" -EnvironmentKey "${DSH_COMMAND_ENVIRONMENT_KEY}" -OwnerKey "${DSH_COMMAND_OWNER_KEY}" -ProtocolKey "${DSH_PROTOCOL_KEY}" -ReportPath "$PLUGINSDIR\registration-report.txt" -MutexName "${DSH_COMMAND_MUTEX}" -UnownedMarker "$PLUGINSDIR\unowned-path" $UnSkipCommand $UnRegistrationArguments'
   Pop $0
   Pop $1
   System::Call '$PLUGINSDIR\window-frame.dll::UninstallImport(p $UnSession, w "$PLUGINSDIR\registration-report.txt") ?c'

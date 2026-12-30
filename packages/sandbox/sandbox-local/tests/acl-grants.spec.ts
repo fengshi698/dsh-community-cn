@@ -129,6 +129,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const tempDir = flag(confined.argv, '--temp')
       const tempSid = flag(confined.argv, '--temp-write-sid')
       expect(tempDir).toBeDefined()
+      expect(confined.sessionTempDir).toBe(tempDir)
       expect(basename(tempDir ?? '')).toMatch(/^dsh-[A-Za-z0-9_-]{6}$/u)
       expect(tempSid).toBe(`TEMP:${tempDir}`)
       expect(tempSid).not.toBe(WORKSPACE_SID)
@@ -185,7 +186,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const upgraded = await sandbox.confine(['true'], workspaceWrite)
       expect(flag(upgraded.argv, '--temp-write-sid')).not.toBe(WORKSPACE_SID)
       expect(mockState.grants).toHaveLength(2)
-      await sandbox.confine(['true'], readOnly)
+      expect((await sandbox.confine(['true'], readOnly)).sessionTempDir).toBeUndefined()
       expect(mockState.grants).toHaveLength(2)
       expect(mockState.grants.every(grant => !grant.disposed)).toBe(true)
       expect((await sandbox.confine(['true'], workspaceWrite)).argv).toEqual(upgraded.argv)
@@ -382,6 +383,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     try {
       const { sandbox, fiber } = await setup()
       const confined = await sandbox.confine(['pwsh', '/Command', 'x'], { mode: 'workspace-write', workspaceRoot: '/ws' })
+      expect(confined.sessionTempDir).toBeUndefined()
       expect(confined.argv).toEqual([
         'node', 'windows-acl-runner.js',
         '--workspace', '/ws',

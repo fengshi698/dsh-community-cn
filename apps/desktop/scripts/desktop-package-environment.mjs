@@ -1,6 +1,7 @@
 /** Select local test defaults or platform release settings without changing the caller's environment. */
 
-import { accessSync, constants, statSync } from 'node:fs'
+import { X509Certificate } from 'node:crypto'
+import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readDesktopPackageSettings as readSettings } from './desktop-file-settings.mjs'
@@ -12,7 +13,9 @@ import { validateMacOSSignatureCacheDirectory } from './macos-signature-cache-di
 import { resolveMacOSPackageSettings } from './macos-package-settings.mjs'
 import { resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
 import { resolveWindowsPackageSettings } from './windows-package-settings.mjs'
-import { resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { desktopTargetPlatform, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { COMMUNITY_PREVIEW_APP_ID, communityChannels, communityIdentity } from '../src/community.ts'
+import { communityRelease } from './community-release.ts'
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SHARED_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_RELEASE_ID|DOWNLOAD_PROD_EO_ZONE_ID|DOWNLOAD_(?:TEST|PROD)_(?:ORIGIN|COS_BUCKET|COS_SECRET_ID|COS_SECRET_KEY))$/u
@@ -31,6 +34,67 @@ export function localUnsignedPackageEnvironment(environment = process.env) {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name))),
     DSH_DESKTOP_APP_ID: 'com.deepseek.harness',
     DSH_DESKTOP_UNSIGNED: '1',
+  }
+}
+
+const COMMUNITY_RELEASE_SETTINGS = [
+  /(?:SECRET|TOKEN|PASSWORD|API_KEY)/iu,
+  /^DSH_(?:PACKAGING_|COMMUNITY_|CLIENT_|BUILD_CLIENT_PROFILE)/iu,
+  /^DSH_DESKTOP_(?:UPDATE_.*|BUILD_(?:VERSION|COMMIT|DIRTY)|PACKAGING_RUN_DIR|TARGET_(?:PLATFORM|ARCH)|UNSIGNED)$/iu,
+  /^PACKAGE_(?:TEST_RELEASE_ID|WINDOWS_COMPRESSION_LEVEL|MACOS_ZIP_COMPRESSION_LEVEL)$/iu,
+  /^(?:ELECTRON_BUILDER_PUBLISH.*|NPM_CONFIG_.*AUTH)$/iu,
+]
+
+/**
+ * Select credentials-free community preview defaults for an explicit packaging target.
+ * @param {NodeJS.ProcessEnv} parent Parent environment supplying tools and download connectivity.
+ * @param {'win-x64' | 'mac-arm64'} target Community preview target.
+ * @returns {NodeJS.ProcessEnv} Target-specific child environment with community identity and no release configuration.
+ */
+export function communityBuildEnv(parent, target) {
+  const { platform, arch } = desktopTargetPlatform(target)
+  const local = Object.fromEntries(Object.entries(parent).filter(([name]) => !COMMUNITY_RELEASE_SETTINGS.some(setting => setting.test(name))))
+  return {
+    ...localUnsignedPackageEnvironment(local),
+    DSH_DESKTOP_APP_ID: COMMUNITY_PREVIEW_APP_ID,
+    DSH_DESKTOP_TARGET_PLATFORM: platform,
+    DSH_DESKTOP_TARGET_ARCH: arch,
+    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+  }
+}
+
+/**
+ * Read only a community signing file, after checking the build-owned publisher and approvals.
+ * @param {NodeJS.ProcessEnv} parent Build tools and absolute community configuration path.
+ * @param {'win-x64' | 'mac-arm64'} target Native target.
+ * @param {'preview' | 'stable'} channel Explicit signing channel.
+ * @param {string} version Reviewed version.
+ * @returns {NodeJS.ProcessEnv} Community signing environment with no official deployment settings.
+ */
+export function signedCommunityBuildEnv(parent, target, channel, version) {
+  const identity = communityChannels[channel]
+  const { platform, arch } = desktopTargetPlatform(target)
+  const release = communityRelease(identity, platform + '-' + arch, version)
+  const file = parent.DSH_COMMUNITY_SIGNING_FILE
+  if (!file || !isAbsolute(file)) throw new Error('An absolute DSH_COMMUNITY_SIGNING_FILE is required')
+  const settings = readSettings(file, name => platform === 'win32' ? WINDOWS_SETTING.test(name) : MACOS_SETTING.test(name))
+  if (platform === 'darwin') {
+    const { signingIdentity, teamId } = resolveMacOSSigningEnvironment(settings)
+    if (signingIdentity !== release.signingIdentity || teamId !== release.publisher) throw new Error('Unexpected community Developer ID')
+  } else {
+    const certificate = new X509Certificate(readFileSync(settings.DSH_DESKTOP_WINDOWS_CER_FILE))
+    if (certificate.fingerprint256.replaceAll(':', '').toLowerCase() !== release.publisher) throw new Error('Unexpected community Windows publisher')
+  }
+  const environment = communityBuildEnv(parent, target)
+  delete environment.CSC_IDENTITY_AUTO_DISCOVERY
+  return {
+    ...environment, ...settings,
+    DSH_CLIENT_TITLE: identity.productName,
+    DSH_CLIENT_BUILD_PROFILE: 'community',
+    DSH_COMMUNITY_CHANNEL: channel,
+    DSH_DESKTOP_UNSIGNED: '0',
+    DSH_DESKTOP_APP_ID: identity.appId,
+    DSH_DESKTOP_BUILD_VERSION: version,
   }
 }
 
@@ -119,13 +183,21 @@ function requireReadableFile(environment, name) {
  * Validate the packaging mode before preparation without invoking a token or Apple's services.
  * @param {NodeJS.ProcessEnv} environment Selected local defaults or file-owned release settings.
  * @param {{ platform: 'win32' | 'darwin' | 'linux', arch: string }} target Selected release target.
- * @param {{ unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean }} options Explicit packaging mode.
+ * @param {{ unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean, channel?: string }} options Explicit packaging mode.
  * @returns {void}
  */
 export function validateDesktopPackageEnvironment(environment, target, options = {}) {
   resolveDesktopTargetBuildPaths(environment, target.platform, target.arch)
-  resolveDesktopAppId(environment)
+  const community = communityIdentity(resolveDesktopAppId(environment))
   resolveNpmRegistry(environment)
+  if (community !== undefined) {
+    const native = target.platform + '-' + target.arch
+    if (!['darwin-arm64', 'win32-x64'].includes(native) || options.skipNotarization || options.prepareOnly
+      || (options.unsigned ? community.channel !== 'preview' : options.channel !== community.channel || environment.DSH_COMMUNITY_CHANNEL !== community.channel)) {
+      throw new Error('Invalid community channel or target')
+    }
+    if (!options.unsigned) communityRelease(community, native, environment.DSH_DESKTOP_BUILD_VERSION)
+  }
   if (target.platform === 'linux') {
     if (!options.unsigned) {
       resolveDesktopPolicyEnvironment(environment)
@@ -133,11 +205,11 @@ export function validateDesktopPackageEnvironment(environment, target, options =
     }
     return
   }
-  if (target.platform !== 'darwin' || !options.unsigned) resolveDesktopPolicyEnvironment(environment)
+  if (community === undefined && (target.platform !== 'darwin' || !options.unsigned)) resolveDesktopPolicyEnvironment(environment)
   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
   else resolveWindowsPackageSettings(environment)
   if (options.unsigned) return
-  if (!options.prepareOnly) resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
+  if (community === undefined && !options.prepareOnly) resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
   if (target.platform === 'win32') {
     if (!options.prepareOnly) createWindowsTokenSigner({
       certificateFile: environment.DSH_DESKTOP_WINDOWS_CER_FILE,

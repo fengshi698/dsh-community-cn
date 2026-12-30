@@ -11,7 +11,7 @@ import { publishRelease } from './publish.ts'
 import { cuaHelperSourceDigest } from '../cua-helper/build-inputs.ts'
 import { verifyCuaHelperTarball } from '../cua-helper/verify-tarball.ts'
 import { verifyWindowsHelperTarball } from '../cua-helper/verify-windows.ts'
-import { packedIdentity, readPublishOrder } from './tarball.ts'
+import { packedManifest, readPublishOrder } from './tarball.ts'
 
 vi.mock('./process.ts', async importOriginal => ({
   ...await importOriginal<typeof import('./process.ts')>(),
@@ -22,7 +22,7 @@ vi.mock('./process.ts', async importOriginal => ({
 
 vi.mock('./tarball.ts', async importOriginal => ({
   ...await importOriginal<typeof import('./tarball.ts')>(),
-  packedIdentity: vi.fn(),
+  packedManifest: vi.fn(),
   readPublishOrder: vi.fn(),
 }))
 
@@ -47,7 +47,9 @@ interface PackedFixture {
   readonly integrity: string
 }
 
-function packedRelease(versions: readonly string[], names: readonly string[] = []): { directory: string; packages: PackedFixture[] } {
+function packedRelease(
+  versions: readonly string[], names: readonly string[] = [], manifests: readonly object[] = [],
+): { directory: string; packages: PackedFixture[] } {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-publish-channel-'))
   onTestFinished(() => { rmSync(directory, { recursive: true, force: true }) })
   const packages = versions.map((version, index) => {
@@ -63,10 +65,11 @@ function packedRelease(versions: readonly string[], names: readonly string[] = [
     }
   })
   vi.mocked(readPublishOrder).mockReturnValue(packages.map((_, index) => `${String(index)}.tgz`))
-  vi.mocked(packedIdentity).mockImplementation((path) => {
-    const entry = packages.find(entry => entry.path === path)
+  vi.mocked(packedManifest).mockImplementation((path) => {
+    const index = packages.findIndex(entry => entry.path === path)
+    const entry = packages[index]
     if (entry === undefined) throw new Error(`Unexpected tarball ${path}`)
-    return { name: entry.name, version: entry.version }
+    return { name: entry.name, version: entry.version, ...manifests[index] }
   })
   return { directory, packages }
 }
@@ -112,6 +115,25 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.resetAllMocks()
+})
+
+describe('community tool publication', () => {
+  const toolName = '@deepseek-ai/dsh-tool-cn-mirror'
+
+  it.each([
+    ['tool tarball', toolName, {}],
+    ['direct runtime dependency', '@deepseek-ai/dsh-web-app', { dependencies: { [toolName]: '0.4.0' } }],
+    ['optional dependency', '@deepseek-ai/dsh-web-app', { optionalDependencies: { [toolName]: '0.4.0' } }],
+    ['peer dependency', '@deepseek-ai/dsh-web-app', { peerDependencies: { [toolName]: '0.4.0' } }],
+    ['npm alias', '@deepseek-ai/dsh-web-app', { dependencies: { mirror: `npm:${toolName}@0.4.0` } }],
+  ] as const)('rejects a %s before contacting npm', async (_case, name, manifest) => {
+    const fixture = packedRelease(['0.4.0', '0.4.0'], [windowsName, name], [{}, manifest])
+    registry()
+
+    await expect(publishRelease('dsh', fixture.directory, CHANNEL)).rejects.toThrow(/community Desktop/u)
+    expect(attempt).not.toHaveBeenCalled()
+    expect(attemptEchoed).not.toHaveBeenCalled()
+  })
 })
 
 describe('release publication channels', () => {
@@ -172,7 +194,7 @@ describe('release publication channels', () => {
       await expect(publishRelease('vendor', '/unused-release-artifacts', tag)).rejects.toThrow()
 
       expect(readPublishOrder).not.toHaveBeenCalled()
-      expect(packedIdentity).not.toHaveBeenCalled()
+      expect(packedManifest).not.toHaveBeenCalled()
       expect(attempt).not.toHaveBeenCalled()
       expect(attemptEchoed).not.toHaveBeenCalled()
     },

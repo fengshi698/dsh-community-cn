@@ -1,0 +1,103 @@
+{
+  "version": "2.56.1.2",
+  "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+  "bytes": 52686313,
+  "files": {
+    "LICENSE.txt": {
+      "bytes": 19125,
+      "sha256": "454649ddc02b5cc098513cea28db6592b45ac0a906386287c4d48cf8dbde651c"
+    },
+    "etc/package-versions.txt": {
+      "bytes": 1975,
+      "sha256": "f0460be8c6d33ef11963172f19e66db7f6f386e59155b9936aa76c1bf3b7cd48"
+    },
+    "ucrt64/bin/git-remote-https.exe": {
+      "bytes": 3575656,
+      "sha256": "173f2e7c1811319773541d53120dd0db6363c6c57f6bc38f98b327606962befd"
+    },
+    "ucrt64/bin/git.exe": {
+      "bytes": 5374808,
+      "sha256": "e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0"
+    },
+    "ucrt64/bin/libbrotlicommon.dll": {
+      "bytes": 140697,
+      "sha256": "7b0047dc16dd92a7932124dfd5a6e698d342f533a15d37d61f710def66091436"
+    },
+    "ucrt64/bin/libbrotlidec.dll": {
+      "bytes": 60224,
+      "sha256": "c4c987a01597ddf969d93023f933f999a20f285588b0decb4deeb780c9e9cdf8"
+    },
+    "ucrt64/bin/libbrotlienc.dll": {
+      "bytes": 786797,
+      "sha256": "03f9a82d293caf5b4065a9641dd5309e27aefc5c8111eeec25f906e47ec6c934"
+    },
+    "ucrt64/bin/libcrypto-4-x64.dll": {
+      "bytes": 5590344,
+      "sha256": "ff5bd426835acf70a03e6fd8bb51b60441806bf228de608caf4355b57f0c2340"
+    },
+    "ucrt64/bin/libcurl-4.dll": {
+      "bytes": 1023660,
+      "sha256": "8fcf3322392eccc237b2a3a65cb8ca2a7b93f9a306ee2d91a93c940827fcf6a9"
+    },
+    "ucrt64/bin/libcurl-openssl-4.dll": {
+      "bytes": 1145004,
+      "sha256": "9299e1be7a6b0cd0837e67b43afb4ad9f8fab9a40f30b8eed33027913c8113e7"
+    },
+    "ucrt64/bin/libexpat-1.dll": {
+      "bytes": 246931,
+      "sha256": "97819cb50d47da017db6eae9b91587ad0a8faedb261d0aaa6863bf7dceee1db5"
+    },
+    "ucrt64/bin/libiconv-2.dll": {
+      "bytes": 1139262,
+      "sha256": "9824e9f78e76ad513e5ba0d697c60de2fb24a21c20922bc2f918c86998a08cab"
+    },
+    "ucrt64/bin/libidn2-0.dll": {
+      "bytes": 244380,
+      "sha256": "1103631c9f063083407d05d6baeacd564c774f6803ba54421ee53dfb3e25c1b9"
+    },
+    "ucrt64/bin/libintl-8.dll": {
+      "bytes": 298164,
+      "sha256": "0e5a178731e6be6d115442a6ade3df7f03265cd1fc4338f8b6f86a8001cbf582"
+    },
+    "ucrt64/bin/libnghttp2-14.dll": {
+      "bytes": 213153,
+      "sha256": "5e5460b1f9dd489566a747f7fb72bcc7862608213e1cc401e02a9ee0f1866da1"
+    },
+    "ucrt64/bin/libpcre2-8-0.dll": {
+      "bytes": 706022,
+      "sha256": "82bfffeb1f5cab5d1919b3bf4f744602ecbbdab7332d5e80eda469a9138dba80"
+    },
+    "ucrt64/bin/libpsl-5.dll": {
+      "bytes": 105846,
+      "sha256": "a531e72de3c64d43fb83cbfb6fa63e5ee982a970292ec51314e29d0acabf1dd5"
+    },
+    "ucrt64/bin/libssh2-1.dll": {
+      "bytes": 296264,
+      "sha256": "8830effd69f3e758ab992e7139495454e44a70720144578acc7f0e16020bec5b"
+    },
+    "ucrt64/bin/libssl-4-x64.dll": {
+      "bytes": 1148375,
+      "sha256": "879b67699f587b4e1c5ce23c444f587f01a4fbe10f0cdf0374414e37bd606331"
+    },
+    "ucrt64/bin/libunistring-5.dll": {
+      "bytes": 2291262,
+      "sha256": "dfa746de2174d9471be54dd64c8ac478f981abf434d3c95c0e6b500ef78e63e7"
+    },
+    "ucrt64/bin/libz-1.dll": {
+      "bytes": 148154,
+      "sha256": "934103c50623302548a1cf66fbc22f0029e4eb4556343252a505e2fc005e835f"
+    },
+    "ucrt64/bin/libzstd.dll": {
+      "bytes": 914722,
+      "sha256": "c9385b280b42360556b7f343be97615f02ab247a13131fbc5010940da1ed5f42"
+    },
+    "ucrt64/bin/zlib1.dll": {
+      "bytes": 190835,
+      "sha256": "aa658771fb152b095eda1614d8bde798efb92324b6f4a0c99c743cd96b67ac90"
+    },
+    "ucrt64/etc/ssl/certs/ca-bundle.crt": {
+      "bytes": 182304,
+      "sha256": "03569af373a93058d019096a921020a41c720baa68b61eff21e453915c167b09"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
+import { communityEnv } from './community.ts'
 import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
 import { DesktopParentAuthentication } from './parent-authentication.ts'
 import { join } from 'node:path'
@@ -199,6 +200,8 @@ export interface DesktopHostProcessOptions {
   readonly inspectPort?: number | undefined
   /** Environment inherited by the Host and its plugin subprocesses. Defaults to the current process environment. */
   readonly environment?: NodeJS.ProcessEnv
+  /** Isolated profile and private mirror overlay, selected by the application manifest. */
+  readonly communityHome?: string | undefined
   /** Dependency payload exposed to the profile as `DSH_PRIMARY_RUNTIME`. */
   readonly primaryRuntime?: string
   /** Bundled pnpm entry and Node launcher directory, scoped to package operations. */
@@ -258,6 +261,8 @@ export class DesktopHostProcess {
     if (this.child !== undefined) return this.readyPromise
     const entry = join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
     const { inspectPort, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
+    const { communityHome } = this.options
+    const hostEnvironment = communityHome === undefined ? environment : communityEnv(environment, communityHome)
     const child = spawn(this.node, [
       '--expose-internals',
       ...(inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(inspectPort)}`]),
@@ -267,10 +272,13 @@ export class DesktopHostProcess {
       // Empty asks the Host for the payload beside its runtime directory, so that layout has one owner.
       primaryRuntime ?? '',
       ...packageManager === undefined ? [] : [packageManager.pnpm, packageManager.nodeBin],
+      ...communityHome === undefined ? [] : [
+        '--community-tools', ...process.argv.filter(argument => argument.startsWith('--dsh-community-smoke=')),
+      ],
       ...(frameReceiverPath === undefined ? [] : ['--frame-receiver-path', frameReceiverPath]),
     ], {
       cwd: this.projectDir,
-      env: desktopNodeEnvironment(this.node, undefined, environment),
+      env: desktopNodeEnvironment(this.node, undefined, hostEnvironment),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     })
     this.child = child

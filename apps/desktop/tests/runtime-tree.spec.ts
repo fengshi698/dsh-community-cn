@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -26,6 +26,57 @@ it('seals final file bytes identically with concurrent and synchronous inventory
   expect(await writeDesktopRuntimeAsync(dsh, original.release, names)).toEqual(expected)
   expect(readFileSync(join(dsh, DESKTOP_RUNTIME_FILE))).toEqual(expectedBytes)
   expect(await verifyDesktopRuntime(dsh, original.release.version)).toEqual(expected)
+})
+
+it.each([
+  ['synchronous', writeDesktopRuntime], ['concurrent', writeDesktopRuntimeAsync],
+] as const)('excludes changing Finder metadata during %s sealing', async (_mode, seal) => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const target = { platform: 'darwin', arch: process.arch } as const
+  const stores = ['.DS_Store', 'node_modules/.DS_Store', 'node_modules/@deepseek-ai/.DS_Store'] as const
+  for (const path of stores.slice(0, 2)) writeFileSync(join(dsh, path), 'Finder metadata', { mode: 0o644 })
+  const similar = '.DS_Store.backup'
+  writeFileSync(join(dsh, similar), 'runtime payload')
+  const descriptor = await seal(dsh, original.release, original.sharedPackages.map(entry => entry.name), target)
+  expect(descriptor.files.map(file => file.path)).toEqual([...original.files.map(file => file.path), similar].sort())
+  writeFileSync(join(dsh, stores[0]), 'new Finder metadata')
+  rmSync(join(dsh, stores[1]))
+  writeFileSync(join(dsh, stores[2]), 'another Finder file', { mode: 0o644 })
+  await expect(verifyDesktopRuntime(dsh, original.release.version, target)).resolves.toEqual(descriptor)
+})
+
+it.skipIf(process.platform === 'win32')('rejects an executable Finder-named file added to a Darwin tree', async () => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const target = { platform: 'darwin', arch: process.arch } as const
+  const path = join(dsh, '.DS_Store')
+  writeFileSync(path, 'Finder metadata', { mode: 0o644 })
+  writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name), target)
+  chmodSync(path, 0o755)
+  await expect(verifyDesktopRuntime(dsh, original.release.version, target)).rejects.toThrow(/integrity/u)
+})
+
+it.each(['symbolic', 'hard'])('rejects a Finder-named %s link in a Darwin runtime', async (kind) => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const target = { platform: 'darwin', arch: process.arch } as const
+  writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name), target)
+  const path = join(dsh, '.DS_Store')
+  if (kind === 'hard') linkSync(join(dsh, 'package.json'), path)
+  else symlinkSync(join(dsh, 'node_modules'), path, process.platform === 'win32' ? 'junction' : 'dir')
+  const error = kind === 'hard' ? /integrity/u : /unsupported filesystem entry \.DS_Store/u
+  await expect(verifyDesktopRuntime(dsh, original.release.version, target)).rejects.toThrow(error)
+})
+
+it('inventories Finder-named files for a non-Darwin target', async () => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const target = { platform: 'linux', arch: 'x64' } as const
+  writeFileSync(join(dsh, '.DS_Store'), 'a payload file')
+  const descriptor = writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name), target)
+  expect(descriptor.files).toContainEqual(expect.objectContaining({ path: '.DS_Store' }))
+  await expect(verifyDesktopRuntime(dsh, original.release.version, target)).resolves.toEqual(descriptor)
 })
 
 it.each(['manifest', 'link'])('leaves the descriptor unchanged when concurrent sealing rejects a %s', async (failure) => {

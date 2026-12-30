@@ -6736,6 +6736,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'workspaceRuntime',
+    summary: 'Runtime preparation shared by consumers of one Loader row.',
+    description: 'Runtime preparation shared by consumers of one Loader row.',
+    methods: [
+      {
+        signature: 'ensure(): Promise<WorkspaceDependencies>',
+        description: 'Prepare the configured payload on demand. Concurrent calls share the same attempt.',
+        parameters: [],
+        returns: 'Absolute bundled runtime paths. A failed attempt can be retried while the row is active.',
+        throws: ['{WorkspaceDependencyError} If preparation fails or the row has been disposed.'],
+      },
+    ],
+  },
+  {
     key: 'worktrees',
     summary: 'Creates retained Git worktrees under the mounted filesystem and sandbox providers, moves Sessions into and out of them, records each creation and entry in the Session log, and reclaims a clean, unreferenced checkout when the Session that created it is archived.',
     description: 'Creates retained Git worktrees under the mounted filesystem and sandbox providers, moves Sessions into and out of them, records each creation and entry in the Session log, and reclaims a clean, unreferenced checkout when the Session that created it is archived. It also keeps the worktree a Session requests before it starts: the request is a log record, the worktree is created while the Session\'s first message waits or at its first step proposal, and a message waits again while that worktree is gone. A worktree is a directory on this machine, so the service refuses with `WORKTREE_HOST_UNSUPPORTED` a creation or entry while the Session\'s tool calls run on an execution host, and the selection of an execution host while the Session\'s directory is in a worktree its log records.',
@@ -8616,7 +8630,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConfinedArgv',
-    declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n}',
+    declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    readonly sessionTempDir?: string;\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n}',
   },
   {
     name: 'ConfinedSandboxMode',
@@ -14003,6 +14017,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
   },
   {
+    name: 'Target',
+    declaration: 'export type Target = \'win32-x64\' | \'darwin-arm64\';',
+  },
+  {
     name: 'TeamTaskAction',
     declaration: 'export type TeamTaskAction = \'claim\' | \'release\' | \'edit\' | \'set_dependencies\' | \'complete\' | \'reopen\' | \'reassign\' | \'delete\';',
   },
@@ -14861,6 +14879,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceDeleteValue',
     declaration: 'export interface WorkspaceDeleteValue {\n    readonly deleted: true;\n}',
+  },
+  {
+    name: 'WorkspaceDependencies',
+    declaration: 'export interface WorkspaceDependencies {\n    readonly python: string;\n    readonly node?: string;\n    readonly pnpm?: string;\n    readonly pythonPackages: string;\n    readonly nodePackages?: string;\n    readonly pythonDistributions: Readonly<Record<string, string>>;\n}',
   },
   {
     name: 'WorkspaceDiffHunk',

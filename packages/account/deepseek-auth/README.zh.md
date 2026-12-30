@@ -99,6 +99,8 @@ ctx.effect(() => ctx.deepseekAuth.connect('api-key', 'deepseek-official', () => 
 
 密钥在凭据服务已挂载时经由它读取，否则经由启动环境读取，规则由 [`dsh-credentials`](../../credentials/credentials/README.zh.md) 为引用定义。
 
+社区桌面版正常启动时沿用上述凭据选择规则。仅在隔离的打包测试中，Host 通过 `deepseekAuthBilling` 将临时测试密钥限制在指定的本机回环地址。
+
 ### 可能出错的地方
 
 - 没有候选持有凭据时，`authorize()` 返回 `undefined`。失败的措辞由消费方决定；`candidates()` 提供要指出的种类和密钥引用。

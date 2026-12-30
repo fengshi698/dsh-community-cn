@@ -1,4 +1,5 @@
 /** Adapt the pinned NSIS template to stage and rename complete application directories. */
+import { communityIdentity } from '../src/community.ts'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -63,6 +64,19 @@ export function directoryInstallUtil(source) {
     '    # /KEEP_APP_DATA retains data during relocation; old path registrations must be removed.\n    ${if} $installationDir == $INSTDIR\n      StrCpy $0 "$0 --updated"\n    ${endif}')
 }
 
+/** Generate NSIS registration keys from the same application ID the packaged Main uses. */
+export function communityInstallerDefines(appId) {
+  const community = communityIdentity(appId)
+  if (community === undefined) return ''
+  return [
+    `!define DSH_COMMUNITY_CHANNEL "${community.channel}"`,
+    `!define DSH_COMMUNITY_CACHE "${community.scheme}-updater"`,
+    `!define DSH_COMMAND_OWNER_KEY "Software\\DSHCommunity\\${community.channel}\\Command"`,
+    `!define DSH_PROTOCOL_KEY "Software\\Classes\\${community.scheme}"`,
+    '',
+  ].join('\n')
+}
+
 /** Install the build-only NSIS adapter without replacing electron-builder's signed bootstrap path. */
 export function installWindowsDirectoryInstaller() {
   // The package entry initializes the platform classes before their mutually dependent leaves.
@@ -72,6 +86,11 @@ export function installWindowsDirectoryInstaller() {
   const prototype = NsisTarget.prototype
   if (prototype[patched]) return
   prototype[patched] = true
+  // Both NSIS scripts read installer.nsh from the common header before evaluating the script body.
+  const header = prototype.computeCommonInstallerScriptHeader
+  prototype.computeCommonInstallerScriptHeader = async function (...args) {
+    return communityInstallerDefines(this.packager.appInfo.id) + await header.apply(this, args)
+  }
   const compute = prototype.computeFinalScript
   prototype.computeFinalScript = async function (source, ...args) {
     const directory = join(this.outDir, '.nsis-directory-installer')

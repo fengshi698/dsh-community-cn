@@ -29,6 +29,7 @@ import {
   PACKAGE_ASSET_FILES_ENTRY,
 } from '../packages/client/modules/src/assets.ts'
 import { collectProjectReferenceFaceViolations } from './project-reference-faces.ts'
+import { COMMUNITY_TOOL_PACKAGE_DIRECTORY, COMMUNITY_TOOL_PACKAGE_NAME } from './community-tool-package.ts'
 
 const root = resolve(import.meta.dirname, '..')
 // Publication rules cover these package trees; dependency rules read all pnpm members.
@@ -202,6 +203,8 @@ const loaderRows = new Map([
 ])
 
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
+  // The private overlay and upstream attribution ship beside the community plugin.
+  [COMMUNITY_TOOL_PACKAGE_NAME]: ['cordis.patch.yml', 'LICENSE.cn-mirror', 'UPSTREAM.md'],
   // Tools entry points share error classes and invocation stages through runtime chunks.
   '@deepseek-ai/dsh-tools': ['lib/pipeline.js', 'lib/shared-*.js'],
   // The embedded OAR implementation retains its upstream license.
@@ -510,8 +513,8 @@ export function checkExperimentalNameExceptions(manifests: readonly WorkspaceMan
 }
 
 function isReleaseMemberDirectory(dir: string): boolean {
-  // The SSH carrier is distributed as executable archives, never as an npm application.
-  if (dir === 'packages/ssh/ssh-helper-runtime') return false
+  // The SSH carrier ships as executable archives. The community tool ships in local Desktop builds.
+  if (dir === 'packages/ssh/ssh-helper-runtime' || dir === COMMUNITY_TOOL_PACKAGE_DIRECTORY) return false
   return standardReleaseMemberDirectory.test(dir) || isPublicExperimentalPackageDirectory(dir)
 }
 
@@ -585,6 +588,10 @@ export function checkWorkspaceManifest({ dir, manifest }: WorkspaceManifest): st
       || manifest.repository.url !== publishedRepositoryUrl
       || manifest.repository.directory !== dir) {
       errors.push(`${label}: release member repository must use ${publishedRepositoryUrl} with directory ${dir}`)
+    }
+  } else if (dir === COMMUNITY_TOOL_PACKAGE_DIRECTORY) {
+    if (manifest.name !== COMMUNITY_TOOL_PACKAGE_NAME || manifest.private !== true || manifest.publishConfig !== undefined) {
+      errors.push(`${dir}: community Desktop package must use its local name and "private": true without publishConfig`)
     }
   } else if (!experimentalPackageDirectory.test(dir) && manifest.private !== true) {
     errors.push(`${label}: package.json must set "private": true`)

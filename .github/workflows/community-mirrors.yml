@@ -1,0 +1,35 @@
+name: Community mirror reachability
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: community-mirrors
+  cancel-in-progress: false
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Check UTC sampling window
+        id: window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/community/check-sampling-window.ts
+      - name: Sample channels
+        if: ${{ steps.window.outputs.day != '' }}
+        env:
+          SAMPLING_DAY: ${{ steps.window.outputs.day }}
+        run: node scripts/community/check-channel.ts --mode range --utc-day "$SAMPLING_DAY"

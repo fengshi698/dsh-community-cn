@@ -1,4 +1,4 @@
-/** Stage local-branded DSH packages for unsigned Desktop builds without a publication record. */
+/** Stage local or community DSH packages without a publication record. */
 
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -7,6 +7,7 @@ import {
   repositoryClientBuildEnvironment,
   resolveClientBuildEnvironment,
 } from '../../../scripts/client-build-environment.ts'
+import { communityIdentity } from '../src/community.ts'
 import { releaseFamily } from '../../../scripts/release/families.ts'
 import { packFamilyMembers, parsePackConcurrency } from '../../../scripts/release/pack.ts'
 
@@ -18,7 +19,11 @@ async function main(): Promise<void> {
   if (values.out === undefined) throw new Error('desktop local pack: --out must name the package staging directory')
   const concurrency = parsePackConcurrency(values.concurrency)
   const root = process.cwd()
-  const environment = resolveClientBuildEnvironment(repositoryClientBuildEnvironment(root), 'local')
+  const identity = communityIdentity(process.env.DSH_DESKTOP_APP_ID)
+  const repository = repositoryClientBuildEnvironment(root)
+  const environment = identity && process.env.DSH_COMMUNITY_CHANNEL === identity.channel
+    ? { ...resolveClientBuildEnvironment(repository, 'local'), DSH_CLIENT_BUILD_PROFILE: 'community', DSH_CLIENT_TITLE: identity.productName }
+    : resolveClientBuildEnvironment(repository, 'local')
   readClientBuildRecord(root, environment)
   const destination = resolve(root, values.out)
   const packed = await packFamilyMembers(root, releaseFamily('dsh'), destination, concurrency)

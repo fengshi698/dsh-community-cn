@@ -1,13 +1,15 @@
 /** macOS development bundle that loads the current workspace through Electron. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import type { CommunityIdentity } from '../src/community.ts'
 
 /** Workspace and runtime settings captured for Launch Services cold starts. */
 export interface DevelopmentAppOptions {
   readonly electron: string
   readonly appRoot: string
+  readonly appEntry?: string | undefined
   readonly directory: string
   readonly home: string
   readonly userData: string
@@ -15,6 +17,30 @@ export interface DevelopmentAppOptions {
   readonly rendererPort: number
   readonly hostPort: number
   readonly openDevtools: string
+  readonly community?: CommunityIdentity | undefined
+  readonly primaryRuntime?: string | undefined
+}
+
+/**
+ * Generate the application manifest Electron loads for a community development launch.
+ * @param appRoot Workspace Desktop application directory with the built main module.
+ * @param directory Parent directory for generated development manifests.
+ * @param community Identity selected by the development launcher.
+ * @returns Application entry directory to pass to Electron.
+ */
+export function prepareCommunityDevelopmentEntry(appRoot: string, directory: string, community: CommunityIdentity): string {
+  const entry = join(directory, community.scheme)
+  const { version } = JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')) as { version: string }
+  mkdirSync(entry, { recursive: true })
+  writeFileSync(join(entry, 'package.json'), `${JSON.stringify({
+    name: community.scheme,
+    productName: community.productName,
+    version,
+    main: relative(entry, join(appRoot, 'lib', 'main.js')),
+    dshDesktopAppId: community.appId,
+    type: 'module',
+  }, null, 2)}\n`)
+  return entry
 }
 
 function quote(value: string): string { return `'${value.replaceAll("'", "'\\''")}'` }
@@ -26,7 +52,8 @@ function quote(value: string): string { return `'${value.replaceAll("'", "'\\''"
  */
 export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
   const source = dirname(dirname(dirname(options.electron)))
-  const bundle = join(options.directory, 'Harness Dev.app')
+  const name = options.community === undefined ? 'Harness Dev' : `${options.community.productName} Dev`
+  const bundle = join(options.directory, `${name}.app`)
   const executable = join(bundle, 'Contents', 'MacOS', 'HarnessDev')
   const stamp = join(bundle, 'Contents', 'Resources', 'dsh-development.json')
   const launcher = developmentLauncher(options, bundle)
@@ -36,11 +63,12 @@ export function prepareDevelopmentApp(options: DevelopmentAppOptions): string {
     execFileSync('/usr/bin/ditto', [source, bundle])
     const plist = join(bundle, 'Contents', 'Info.plist')
     const values = {
-      CFBundleIdentifier: `com.deepseek.harness.dev.${createHash('sha256').update(options.appRoot).digest('hex').slice(0, 12)}`,
-      CFBundleName: 'Harness Dev',
-      CFBundleDisplayName: 'Harness Dev',
+      CFBundleIdentifier: `${options.community?.appId ?? 'com.deepseek.harness'}.dev.${createHash('sha256').update(options.appRoot).digest('hex').slice(0, 12)}`,
+      CFBundleName: name,
+      CFBundleDisplayName: name,
       CFBundleExecutable: 'HarnessDev',
-      CFBundleURLTypes: [{ CFBundleURLName: 'DeepSeek Harness', CFBundleURLSchemes: ['dsh'], CFBundleTypeRole: 'Viewer' }],
+      CFBundleURLTypes: options.community === undefined
+        ? [{ CFBundleURLName: 'DeepSeek Harness', CFBundleURLSchemes: ['dsh'], CFBundleTypeRole: 'Viewer' }] : [],
     }
     for (const [key, value] of Object.entries(values)) {
       execFileSync('/usr/bin/plutil', ['-replace', key, '-json', JSON.stringify(value), plist])
@@ -66,13 +94,15 @@ export function developmentLauncher(options: DevelopmentAppOptions, bundle: stri
     DSH_DESKTOP_HOST_INSPECT_PORT: String(options.hostPort),
     DSH_DESKTOP_OPEN_DEVTOOLS: options.openDevtools,
     ELECTRON_ENABLE_LOGGING: '1',
+    ...(options.community === undefined || options.primaryRuntime === undefined
+      ? {} : { DSH_DESKTOP_PRIMARY_RUNTIME_DIR: options.primaryRuntime }),
   }
   const args = [
     join(bundle, 'Contents', 'MacOS', 'Electron'),
     `--inspect=127.0.0.1:${String(options.mainPort)}`,
     `--remote-debugging-port=${String(options.rendererPort)}`,
     `--user-data-dir=${options.userData}`,
-    options.appRoot,
+    options.appEntry ?? options.appRoot,
   ]
   return [
     '#!/bin/sh',

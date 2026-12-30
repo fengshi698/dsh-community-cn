@@ -177,6 +177,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   tokenMeter: 'token-meter.md',
   toolResultPruner: 'compaction.md',
   tools: 'tools.md',
+  workspaceRuntime: 'tools.md',
   typert: 'typert.md',
   typertGateway: 'typert.md',
   remoteAccess: 'typert.md',
@@ -214,6 +215,9 @@ export const SERVICE_PAGE: Record<string, string> = {
  * subsystems page nor the model-visible runtime catalog publishes it.
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  deepseekAuthBilling: 'isolated loopback packaging test credential filter — packages/account/deepseek-auth/README.md owns its application',
+  localShellCommand: 'optional local shell executable resolution after authorization — packages/skill/tool-cn-mirror/README.md owns the desktop implementation',
+  communityToolTarget: 'launcher-provided native target — packages/skill/tool-cn-mirror/README.md owns the platform catalog',
   cuaEnabled: 'profile activation for native providers and preview services — packages/computer-use/cua/README.md',
   cuaInputPreference: 'profile setting for native Computer Use — packages/computer-use/cua/README.md owns its storage and precedence',
   cuaPreviewPreference: 'profile setting for native Computer Use — packages/computer-use/cua/README.md owns its storage and the plugins it stops',
@@ -1361,6 +1365,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  WorkspaceDependencies: 'prepared runtime paths are owned by packages/skill/tool-workspace-dependencies/README.md and src/index.ts',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',
   ConnectorAccountRegistration: 'Plugins page account registration is owned by packages/client/ui-connector-account/README.md',

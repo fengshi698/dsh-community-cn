@@ -73,7 +73,7 @@ async function mockPlatform() {
 }
 
 describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
-  it('persists explicit API keys and browser account login independently across Host restarts', async () => {
+  it.each(['official', 'community'])('%s persists explicit API keys and browser account login independently across Host restarts', async (edition) => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-desktop-welcome-'))
     let host: DesktopHostProcess | undefined
     const platform = await mockPlatform()
@@ -90,6 +90,7 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
         await host?.stop()
         host = new DesktopHostProcess(process.execPath, project, paths.profile, {
           primaryRuntime: join(root, 'runtime', 'primary-runtime'),
+          ...(edition === 'community' ? { communityHome: home } : {}),
         })
         const { url, authenticationCookie } = await host.start()
         hostOrigin = new URL(url).origin

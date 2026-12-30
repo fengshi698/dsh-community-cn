@@ -292,6 +292,7 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('selects branding from the
     expect(build).toBe(unsigned ? 'run build --profile local' : 'run build:official')
     expect(stages.some(stage => stage.startsWith('exec tsx apps/desktop/scripts/pack-local-packages.ts'))).toBe(unsigned)
     expect(stages.some(stage => stage.startsWith('run release:pack --family dsh'))).toBe(!unsigned)
+    expect(stages.some(stage => stage.startsWith('--dir packages/skill/tool-cn-mirror pack'))).toBe(false)
   }
 })
 
@@ -313,6 +314,18 @@ it.each([
     target === 'win-x64' && failure.startsWith('exec tsx') ? ['run prepare:runtime'] : [])
   expect(stages.some(stage => stage.startsWith('--dir apps/desktop-host pack'))).toBe(false)
   expect(writeFileSync).not.toHaveBeenCalled()
+})
+
+it.each(['mac-arm64', 'win-x64'] as const)('stages the community tool with the %s local package set', async (target) => {
+  const { run, stages } = supervisor()
+  const platform = target === 'win-x64' ? 'win32' : 'darwin'
+  const invocation = parseDesktopPackageInvocation([target, '--unsigned', '--community'], platform,
+    platform === 'darwin' ? 'arm64' : 'x64')
+  await packageTarget(invocation, environment, run)
+  const toolPack = stages.findIndex(stage => stage.startsWith('--dir packages/skill/tool-cn-mirror pack'))
+  expect(stages).toContain('run prepare:packages --community')
+  expect(toolPack).toBeGreaterThan(stages.findIndex(stage => stage.startsWith('exec tsx apps/desktop/scripts/pack-local-packages.ts')))
+  expect(toolPack).toBeLessThan(stages.findIndex(stage => stage.startsWith('--dir apps/desktop-host pack')))
 })
 
 it('checks the assembled macOS runtime before notarizing and recording the release', async () => {

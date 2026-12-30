@@ -54,6 +54,7 @@
 | `@deepseek-ai/dsh-tool-agent-team` | `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agentTeams`, `ctx.subagents`, `an exact live Team member Agent` | `tool/call`, `team/task`, `tool/result` | - | 四个任务板工具共享 subagent 树的根 Session。在根 Session 开启 Team 模式，会在标准 subagent 委派和控制工具之外增加任务板指导。标准 subagent 控制工具提供必需身份，不受 Team 模式影响；其结果汇报要求仅在 Team 模式关闭时出现。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `enter_worktree`, `exit_worktree` | `ctx.tools`, `ctx.worktrees`, `a calling Agent` | `tool/call`, `Git branch and checkout`, `workspace-root/change`, `tool/result` | - | 在 Web 和 Desktop 上通过变更请求与工作树组合包启用；其他 profile 可以选择独立组合包。`enter_worktree` 把 Session 移入名称在它所在检出的池中选中的工作树，没有同名工作树时在现有写权限下从固定的本地提交创建新分支与检出目录。`exit_worktree` 把 Session 送回它来自的检出目录；分支与检出目录保留。 |
+| `@deepseek-ai/dsh-tool-cn-mirror` | `cn_doctor`、`cn_github_clone`、`cn_github_download`、`cn_npm_install`、`cn_pip_install`、`cn_prepare_tool`、`cn_video_compress` | 社区版 Desktop Host、`ctx.tools`、`ctx.sandboxPolicy`、本地 Agent Session、公开工作区交付需要 `ctx.fs`、Python 和 Node 安装需要 `ctx.workspaceRuntime` | `tool/call`、`tool/result`、社区主目录中的已验证工具、工作区中的已验证公开文件、固定提交的 Git 检出结果、Python wheel、pnpm 依赖树和通过验证的 MP4 | - | 只有单独注册并关闭 shellOnly 时才会提供这些工具。桌面配置使用原有 Shell 工具。工具准备和视频压缩需要本地可写的 Session，在工作区可写模式下还需审批。交付 GitHub 文件、克隆仓库、安装 Python wheel 或 pnpm 依赖、主动刷新都需要审批。读取缓存诊断时保持离线。 |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt`、`ctx.agents` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 
@@ -2943,6 +2944,198 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 来源：[`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts)
 
 在 Web 和 Desktop 上通过变更请求与工作树组合包启用；其他 profile 可以选择独立组合包。`enter_worktree` 把 Session 移入名称在它所在检出的池中选中的工作树，没有同名工作树时在现有写权限下从固定的本地提交创建新分支与检出目录。`exit_worktree` 把 Session 送回它来自的检出目录；分支与检出目录保留。
+
+<a id="deepseek-aidsh-tool-cn-mirror"></a>
+
+## `@deepseek-ai/dsh-tool-cn-mirror`
+
+### `cn_doctor`
+
+读取近期受管下载结果。读取缓存时保持离线。用户要求重新检查来源时，可将 `refresh` 设为 Host 锁定的精确 GitHub 公开文件 URL。Git 读取可用性需通过 Git 检查。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "refresh": {
+      "type": "string",
+      "description": "Exact Host-pinned public GitHub file URL to recheck with approval."
+    }
+  }
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/diagnostic.ts`](../packages/skill/tool-cn-mirror/src/diagnostic.ts)
+
+### `cn_github_clone`
+
+使用可信的 Git 通过 HTTPS 克隆 Host 锁定的 GitHub 公开仓库。需要时下载并校验 Git。将精确提交检出到新目录。Git 不可用时，询问用户是否需要无 Git 历史的源码快照。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "owner": {
+      "type": "string",
+      "description": "GitHub owner in the Host public catalog."
+    },
+    "name": {
+      "type": "string",
+      "description": "GitHub repository name in the Host public catalog."
+    },
+    "commit": {
+      "type": "string",
+      "description": "Exact 40-character commit from the Host public catalog."
+    },
+    "dir": {
+      "type": "string",
+      "description": "New workspace-relative directory. Defaults to the repository name."
+    }
+  },
+  "required": [
+    "owner",
+    "name",
+    "commit"
+  ]
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/git.ts`](../packages/skill/tool-cn-mirror/src/git.ts)
+
+### `cn_github_download`
+
+将 Host 锁定的 GitHub 公开原始文件、发布附件或指定提交的 ZIP 保存到本地工作区。使用精确匹配的锁定 URL。导入用户提供的同一文件时显式设置 `input`。源码快照以 ZIP 归档形式交付。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string",
+      "description": "Exact official GitHub URL from the Host public file catalog."
+    },
+    "output": {
+      "type": "string",
+      "description": "New workspace-relative path. For a snapshot, use a .zip destination."
+    },
+    "input": {
+      "type": "string",
+      "description": "Workspace-relative path to the local file the user selected for offline import."
+    }
+  },
+  "required": [
+    "url",
+    "output"
+  ]
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/github-download.ts`](../packages/skill/tool-cn-mirror/src/github-download.ts)
+
+### `cn_npm_install`
+
+离线安装完整的 Host 锁定公开 pnpm 依赖树，跳过生命周期脚本。从工作区内的单个项目目录读取 package.json 和 pnpm-lock.yaml，并将经过验证的依赖与这两个文件的副本保存到新目录。再次调用时，在返回的目录中运行返回的 Node。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "Workspace-relative pnpm project directory. Use . for the workspace root."
+    },
+    "output": {
+      "type": "string",
+      "description": "Unused workspace-relative directory with an existing parent."
+    }
+  },
+  "required": [
+    "project",
+    "output"
+  ]
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/node.ts`](../packages/skill/tool-cn-mirror/src/node.ts)
+
+### `cn_pip_install`
+
+使用随包 Python 安装完整的 Host 锁定公开 wheel 集合。指定包含精确版本和 SHA-256 的工作区 requirements 文件。将依赖保存到新目录并验证导入。再次调用返回的解释器时，将返回的依赖目录加入 sys.path。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "requirements": {
+      "type": "string",
+      "description": "Workspace-relative UTF-8 requirements file with exact versions and SHA-256 wheel hashes."
+    },
+    "output": {
+      "type": "string",
+      "description": "Unused workspace-relative package directory with an existing parent."
+    }
+  },
+  "required": [
+    "requirements",
+    "output"
+  ]
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/python.ts`](../packages/skill/tool-cn-mirror/src/python.ts)
+
+### `cn_prepare_tool`
+
+检查本地工具并返回可执行文件的绝对路径。需要时下载并校验 FFmpeg、FFprobe 或 Git。使用受管 Git 时，请使用返回的命令前缀以启用 HTTPS 支持。现有会话也可以将返回的路径用于新的 Shell 调用，或作为 Python 子进程的第一个参数。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "enum": [
+        "ffmpeg",
+        "ffprobe",
+        "git"
+      ]
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/index.ts`](../packages/skill/tool-cn-mirror/src/index.ts)
+
+### `cn_video_compress`
+
+使用 FFmpeg 将工作区中的本地视频压缩至指定字节数，需要时先准备 FFmpeg。原文件保留，成片另存为同目录下的 `<原文件名>.compressed.mp4`。工具完整解码成片并核对大小和时长后才返回结果。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to a local MP4, M4V, MOV, MKV or WebM file in the current workspace."
+    },
+    "maxBytes": {
+      "type": "integer",
+      "description": "Positive maximum result size in bytes. 20 MB is 20000000 bytes."
+    }
+  },
+  "required": [
+    "input",
+    "maxBytes"
+  ]
+}
+```
+
+源码：[`packages/skill/tool-cn-mirror/src/index.ts`](../packages/skill/tool-cn-mirror/src/index.ts)
+
+只有单独注册并关闭 shellOnly 时才会提供这些工具。桌面配置使用原有 Shell 工具。工具准备和视频压缩需要本地可写的 Session，在工作区可写模式下还需审批。交付 GitHub 文件、克隆仓库、安装 Python wheel 或 pnpm 依赖、主动刷新都需要审批。读取缓存诊断时保持离线。
 
 <a id="deepseek-aidsh-tool-workspace-dependencies"></a>
 

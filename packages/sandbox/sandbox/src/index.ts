@@ -130,6 +130,8 @@ export interface RunnerFailureRule {
 export interface ConfinedArgv {
   /** The wrapped argv (runner, profile, separator, then the caller's argv). */
   argv: string[]
+  /** Provider-owned temp root shared by this Session and workspace until disposal. Absent without a persistent grant. */
+  readonly sessionTempDir?: string
   /** How completely the selected backend enforces the policy's file effects. */
   enforcement: SandboxEnforcement
   /**

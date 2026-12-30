@@ -444,7 +444,9 @@ function registerPersistentPwsh(ctx: Context, config: ResolvedConfig): void {
       if (owner === undefined) throw new ToolContextUnavailableError('pwsh requires an owning agent session')
       return serialized(owner, async () => {
         if (exec.signal.aborted) return '' // ToolRuntime publishes ABORTED after settlement.
-        return executeCommand(ctx, shells, owner, args.command, config, exec.signal)
+        const resolve = ctx.get('localShellCommand')
+        const command = resolve ? await resolve(args.command, exec) : args.command
+        return executeCommand(ctx, shells, owner, command, config, exec.signal)
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),

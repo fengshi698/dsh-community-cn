@@ -9,13 +9,14 @@ import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
 
 /**
  * Prepare Desktop resources for its selected packaging target.
- * @param options - Signed Windows packaging defers execution until its supervised signing stage.
+ * @param options - Optional selected environment and signed Windows smoke deferral.
  * @returns Resolves after preparation and, unless deferred, native-target execution checks.
  */
-export async function preparePrimaryRuntime(options: { deferSmoke?: boolean } = {}): Promise<void> {
-  const paths = resolveDesktopTargetBuildPaths()
+export async function preparePrimaryRuntime(options: { deferSmoke?: boolean; environment?: NodeJS.ProcessEnv } = {}): Promise<void> {
+  const environment = options.environment ?? process.env
+  const paths = resolveDesktopTargetBuildPaths(environment)
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
-  await preparePayload({ target: resolveDesktopBuildTarget(), output: paths.runtime, cache: paths.downloads, version })
+  await preparePayload({ target: resolveDesktopBuildTarget(environment), output: paths.runtime, cache: paths.downloads, version })
   if (!options.deferSmoke) smokePrimaryRuntime(join(paths.runtime, 'primary-runtime'))
 }
 

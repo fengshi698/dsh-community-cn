@@ -1,5 +1,6 @@
 /** Resolve target-owned Desktop outputs and shared package caches. */
 
+import { communityIdentity } from '../src/community.ts'
 import { isAbsolute, join, resolve } from 'node:path'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
@@ -50,7 +51,9 @@ export function desktopTargetBuildPaths(target, environment = process.env) {
   if (!cacheRoot.trim() || !isAbsolute(cacheRoot) || cacheRoot.includes('\0')) {
     throw new Error('desktop package: DSH_DESKTOP_PACKAGE_CACHE_DIR must be a nonempty absolute directory')
   }
-  const root = join(BUILD_ROOT, 'targets', target)
+  const community = communityIdentity(environment.DSH_DESKTOP_APP_ID?.trim())
+  const editionRoot = community === undefined ? BUILD_ROOT : join(BUILD_ROOT, 'community', community.channel)
+  const root = join(editionRoot, 'targets', target)
   const packed = join(root, 'packed')
   return {
     root,
@@ -94,25 +97,61 @@ export function preparedElectronExecutable(directory, platform) {
   }[platform])
 }
 
+const unpackedDirectories = {
+  'win-x64': 'win-unpacked', 'win-arm64': 'win-arm64-unpacked', 'linux-x64': 'linux-unpacked',
+  'mac-x64': 'mac', 'mac-arm64': 'mac-arm64',
+}
+
+/**
+ * Resolve the naming values consumed by electron-builder and artifact readers.
+ * @param {NodeJS.ProcessEnv} environment Selected packaging environment.
+ * @returns {{productName: string, artifactPrefix: string}} Application name and artifact filename prefix.
+ */
+export function desktopBuildProduct(environment) {
+  const community = communityIdentity(environment.DSH_DESKTOP_APP_ID?.trim())
+  return { productName: community?.productName ?? 'DeepSeek Harness', artifactPrefix: community?.scheme ?? 'deepseek-harness' }
+}
+
+/**
+ * Build the common artifact basename or electron-builder filename template.
+ * @param {NodeJS.ProcessEnv} environment Selected packaging environment.
+ * @param {string} version Product build version or builder placeholder.
+ * @param {string} platform Artifact platform or builder placeholder.
+ * @param {string} arch Artifact architecture or builder placeholder.
+ * @param {string} suffix Output-mode suffix.
+ * @returns {string} Basename without its format extension.
+ */
+export function desktopArtifactBasename(environment, version, platform, arch, suffix = '') {
+  return `${desktopBuildProduct(environment).artifactPrefix}-${version}-${platform}-${arch}${suffix}`
+}
+
+/**
+ * Locate the macOS directory build for installer assembly and signature verification.
+ * @param {string} artifacts Target artifact output directory.
+ * @param {'mac-arm64' | 'mac-x64'} target macOS build target.
+ * @param {NodeJS.ProcessEnv} environment Selected packaging environment.
+ * @returns {string} Application bundle path.
+ */
+export function unpackedMacApplicationPath(artifacts, target, environment) {
+  return join(artifacts, unpackedDirectories[target], `${desktopBuildProduct(environment).productName}.app`)
+}
+
 /**
  * Locate the executable and resources installed by electron-builder's directory target.
  * @param {string} artifacts Target artifact output directory.
  * @param {import('./desktop-build-paths.mjs').DesktopBuildTarget} target Desktop build target.
+ * @param {NodeJS.ProcessEnv} environment Selected packaging environment.
  * @returns {{ executable: string, resources: string }} Paths used to smoke the assembled application.
  */
-export function unpackedDesktopPaths(artifacts, target) {
+export function unpackedDesktopPaths(artifacts, target, environment = process.env) {
   assertSupportedTarget(target)
-  const directories = {
-    'win-x64': 'win-unpacked', 'win-arm64': 'win-arm64-unpacked', 'linux-x64': 'linux-unpacked',
-    'mac-x64': 'mac', 'mac-arm64': 'mac-arm64',
+  if (target === 'mac-arm64' || target === 'mac-x64') {
+    const root = join(unpackedMacApplicationPath(artifacts, target, environment), 'Contents')
+    return { executable: join(root, 'MacOS', desktopBuildProduct(environment).productName), resources: join(root, 'Resources') }
   }
-  const directory = join(artifacts, directories[target])
-  if (!target.startsWith('mac-')) {
-    const windows = target.startsWith('win-')
-    return { executable: join(directory, windows ? 'DeepSeek Harness.exe' : 'deepseek-harness'), resources: join(directory, 'resources') }
-  }
-  const root = join(directory, 'DeepSeek Harness.app', 'Contents')
-  return { executable: join(root, 'MacOS', 'DeepSeek Harness'), resources: join(root, 'Resources') }
+  const directory = join(artifacts, unpackedDirectories[target])
+  const name = target === 'linux-x64' ? 'deepseek-harness' : `${desktopBuildProduct(environment).productName}.exe`
+  return { executable: join(directory, name), resources: join(directory, 'resources') }
 }
 
 /**

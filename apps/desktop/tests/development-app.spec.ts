@@ -1,10 +1,11 @@
 /** Cold-start launcher preserves workspace paths without evaluating shell syntax. */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { developmentLauncher } from '../scripts/development-app.ts'
+import { COMMUNITY_PREVIEW_APP_ID, communityIdentity } from '../src/community.ts'
+import { developmentLauncher, prepareCommunityDevelopmentEntry } from '../scripts/development-app.ts'
 
 it.skipIf(process.platform === 'win32')('passes literal workspace paths and cold-start settings to Electron', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-development-app-'))
@@ -20,4 +21,19 @@ it.skipIf(process.platform === 'win32')('passes literal workspace paths and cold
   const result = execFileSync('/bin/sh', [launcher, '--test-launch-argument'], { encoding: 'utf8' })
   expect(result.trimEnd().split('\n')).toEqual([home, '1', '0', '--inspect=127.0.0.1:9229',
     '--remote-debugging-port=9222', `--user-data-dir=${join(root, 'browser data')}`, root, '--test-launch-argument'])
+})
+
+it('creates a preview entry alongside the application without changing the workspace manifest', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-development-preview-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+  const original = JSON.stringify({ name: 'dsh-desktop', version: '0.4.0-rc.1', main: 'lib/main.js' })
+  writeFileSync(join(root, 'package.json'), original)
+  const entry = prepareCommunityDevelopmentEntry(root, join(root, 'build files'), communityIdentity(COMMUNITY_PREVIEW_APP_ID)!)
+  const manifest: unknown = JSON.parse(readFileSync(join(entry, 'package.json'), 'utf8'))
+  if (typeof manifest !== 'object' || manifest === null || !('main' in manifest) || typeof manifest.main !== 'string') {
+    throw new Error('Expected a preview manifest with a main entry')
+  }
+  expect(manifest).toMatchObject({ name: 'dsh-community-preview', version: '0.4.0-rc.1', dshDesktopAppId: COMMUNITY_PREVIEW_APP_ID })
+  expect(resolve(entry, manifest.main)).toBe(join(root, 'lib', 'main.js'))
+  expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(original)
 })

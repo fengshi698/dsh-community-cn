@@ -50,6 +50,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-agent-team` | `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agentTeams`, `ctx.subagents`, `an exact live Team member Agent` | `tool/call`, `team/task`, `tool/result` | - | Four task-board tools share the subagent tree’s root Session. Enabling Team mode on the root Session adds task-board guidance alongside standard subagent delegation and control tools. Standard subagent controls provide required identity independently of Team mode; their result report instruction appears only while Team mode is off. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `enter_worktree`, `exit_worktree` | `ctx.tools`, `ctx.worktrees`, `a calling Agent` | `tool/call`, `Git branch and checkout`, `workspace-root/change`, `tool/result` | - | Enabled through the Change requests & worktrees bundle on Web and Desktop; other profiles can select the standalone bundle. `enter_worktree` moves the Session into the worktree a name selects in the pool of the checkout it works in, creating a new branch and checkout from a pinned local commit under existing write permissions when none has that name. `exit_worktree` returns the Session to the checkout it came from; the branch and checkout remain. |
+| `@deepseek-ai/dsh-tool-cn-mirror` | `cn_doctor`, `cn_github_clone`, `cn_github_download`, `cn_npm_install`, `cn_pip_install`, `cn_prepare_tool`, `cn_video_compress` | `community Desktop Host`, `ctx.tools`, `ctx.sandboxPolicy`, `a local Agent Session`, `ctx.fs for public workspace delivery`, `ctx.workspaceRuntime for Python and Node installation` | `tool/call`, `tool/result`, `verified tools in the community home`, `verified public files, pinned Git checkouts, Python wheels, pnpm dependency trees and validated MP4 in the workspace` | - | These tools require a separate registration with shellOnly disabled. The Desktop overlay uses the original shell tools. Preparation and video compression require a local writable Session and approval in workspace-write mode. GitHub delivery, cloning, Python wheel and pnpm installation, and explicit refreshes require approval. Cached diagnostics are offline. |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt`, `ctx.agents` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
 
@@ -2937,6 +2938,198 @@ Change this session's working directory from the worktree it is in back to the c
 Source: [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts)
 
 Enabled through the Change requests & worktrees bundle on Web and Desktop; other profiles can select the standalone bundle. `enter_worktree` moves the Session into the worktree a name selects in the pool of the checkout it works in, creating a new branch and checkout from a pinned local commit under existing write permissions when none has that name. `exit_worktree` returns the Session to the checkout it came from; the branch and checkout remain.
+
+<a id="deepseek-aidsh-tool-cn-mirror"></a>
+
+## `@deepseek-ai/dsh-tool-cn-mirror`
+
+### `cn_doctor`
+
+Read recent managed download outcomes. Cached reads are offline. Set refresh to an exact Host-pinned public GitHub file URL only when the user asks to recheck its sources. File checks do not establish Git availability.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "refresh": {
+      "type": "string",
+      "description": "Exact Host-pinned public GitHub file URL to recheck with approval."
+    }
+  }
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/diagnostic.ts`](../packages/skill/tool-cn-mirror/src/diagnostic.ts)
+
+### `cn_github_clone`
+
+Clone a Host-pinned public GitHub repository over HTTPS with a trusted Git installation. Download and verify Git if needed. Check out the exact commit in a new directory. If Git is unavailable, ask whether the user wants a source snapshot with no Git history.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "owner": {
+      "type": "string",
+      "description": "GitHub owner in the Host public catalog."
+    },
+    "name": {
+      "type": "string",
+      "description": "GitHub repository name in the Host public catalog."
+    },
+    "commit": {
+      "type": "string",
+      "description": "Exact 40-character commit from the Host public catalog."
+    },
+    "dir": {
+      "type": "string",
+      "description": "New workspace-relative directory. Defaults to the repository name."
+    }
+  },
+  "required": [
+    "owner",
+    "name",
+    "commit"
+  ]
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/git.ts`](../packages/skill/tool-cn-mirror/src/git.ts)
+
+### `cn_github_download`
+
+Save a Host-pinned public GitHub raw file, release asset or commit ZIP in the local workspace. Supply the exact pinned URL. To import the exact file the user supplied, set input explicitly. Source snapshots are delivered as ZIP archives.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string",
+      "description": "Exact official GitHub URL from the Host public file catalog."
+    },
+    "output": {
+      "type": "string",
+      "description": "New workspace-relative path. For a snapshot, use a .zip destination."
+    },
+    "input": {
+      "type": "string",
+      "description": "Workspace-relative path to the local file the user selected for offline import."
+    }
+  },
+  "required": [
+    "url",
+    "output"
+  ]
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/github-download.ts`](../packages/skill/tool-cn-mirror/src/github-download.ts)
+
+### `cn_npm_install`
+
+Install a complete Host-pinned public pnpm dependency tree offline without lifecycle scripts. Read package.json and pnpm-lock.yaml from a local single-project directory and write the verified dependencies and copies of the two files into a new directory. Run the returned Node from the returned directory in a new call.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "Workspace-relative pnpm project directory. Use . for the workspace root."
+    },
+    "output": {
+      "type": "string",
+      "description": "Unused workspace-relative directory with an existing parent."
+    }
+  },
+  "required": [
+    "project",
+    "output"
+  ]
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/node.ts`](../packages/skill/tool-cn-mirror/src/node.ts)
+
+### `cn_pip_install`
+
+Install a complete set of Host-pinned public wheels with the bundled Python. Use a workspace requirements file with exact versions and SHA-256 hashes. Save the packages in a new directory and import-check them. Use the returned Python with the returned packages directory on sys.path in a new call.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "requirements": {
+      "type": "string",
+      "description": "Workspace-relative UTF-8 requirements file with exact versions and SHA-256 wheel hashes."
+    },
+    "output": {
+      "type": "string",
+      "description": "Unused workspace-relative package directory with an existing parent."
+    }
+  },
+  "required": [
+    "requirements",
+    "output"
+  ]
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/python.ts`](../packages/skill/tool-cn-mirror/src/python.ts)
+
+### `cn_prepare_tool`
+
+Check a local tool and return its absolute executable path. If needed, download and verify FFmpeg, FFprobe or Git. For managed Git use the returned command prefix for HTTPS support. Use the returned path in a new shell call or as the first Python subprocess argument, including in existing sessions. Do not repeat effects from earlier commands.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "enum": [
+        "ffmpeg",
+        "ffprobe",
+        "git"
+      ]
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/index.ts`](../packages/skill/tool-cn-mirror/src/index.ts)
+
+### `cn_video_compress`
+
+Compress a local workspace video to a byte limit with FFmpeg. Prepare FFmpeg if needed. Keep the original and save a new sibling file named `<basename>.compressed.mp4`. Report the output only after decoding it and checking its size and duration.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to a local MP4, M4V, MOV, MKV or WebM file in the current workspace."
+    },
+    "maxBytes": {
+      "type": "integer",
+      "description": "Positive maximum result size in bytes. 20 MB is 20000000 bytes."
+    }
+  },
+  "required": [
+    "input",
+    "maxBytes"
+  ]
+}
+```
+
+Source: [`packages/skill/tool-cn-mirror/src/index.ts`](../packages/skill/tool-cn-mirror/src/index.ts)
+
+These tools require a separate registration with shellOnly disabled. The Desktop overlay uses the original shell tools. Preparation and video compression require a local writable Session and approval in workspace-write mode. GitHub delivery, cloning, Python wheel and pnpm installation, and explicit refreshes require approval. Cached diagnostics are offline.
 
 <a id="deepseek-aidsh-tool-workspace-dependencies"></a>
 

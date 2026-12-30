@@ -5,6 +5,7 @@ import { lstatSync, readdirSync, readFile, readFileSync, writeFileSync } from 'n
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { valid } from 'semver'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { DESKTOP_HOST_PACKAGE } from './core-package-set.ts'
 import { parseDesktopRelease, type DesktopRelease } from './release.ts'
 
@@ -57,13 +58,22 @@ export function runtimePath(root: string, path: string): string {
   return join(root, ...path.split('/'))
 }
 
-function runtimeFiles(root: string): { path: string; name: string }[] {
+function runtimeFiles(root: string, platform: NodeJS.Platform): { path: string; name: string }[] {
   const files: { path: string; name: string }[] = []
   const visit = (directory: string): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name)
       const name = relative(root, path).split(sep).join('/')
       if (name === DESKTOP_RUNTIME_FILE) continue
+      if (platform === 'darwin' && entry.name === '.DS_Store' && entry.isFile()) {
+        // Finder can rewrite or remove this staging metadata while a build is running.
+        const stat = lstatSync(path, { throwIfNoEntry: false })
+        if (stat === undefined) continue
+        if (!stat.isFile()) {
+          throw new HarnessError(`desktop runtime: unsupported filesystem entry ${name}`, 'DESKTOP_RUNTIME_UNSUPPORTED_ENTRY')
+        }
+        if (stat.nlink === 1 && (stat.mode & 0o111) === 0) continue
+      }
       if (entry.isDirectory()) visit(path)
       else if (entry.isFile()) files.push({ path, name })
       else throw new Error(`desktop runtime: unsupported filesystem entry ${name}`)
@@ -80,17 +90,18 @@ function runtimeFile(path: string, name: string, body: Buffer): DesktopRuntimeFi
 }
 
 /**
- * Inventory a materialized runtime without following links or including its descriptor.
+ * Inventory a materialized runtime without following links or including its descriptor or ordinary Darwin Finder metadata.
  * @param root - Self-contained runtime directory.
+ * @param platform - Runtime target platform, which defaults to the current process.
  * @returns Sorted final-file inventory; executable permissions are false on Windows.
  */
-export function inventoryDesktopRuntime(root: string): DesktopRuntimeFile[] {
-  return runtimeFiles(root).map(({ path, name }) => runtimeFile(path, name, readFileSync(path)))
+export function inventoryDesktopRuntime(root: string, platform: NodeJS.Platform = process.platform): DesktopRuntimeFile[] {
+  return runtimeFiles(root, platform).map(({ path, name }) => runtimeFile(path, name, readFileSync(path)))
     .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
 }
 
-async function inventoryRuntimeConcurrently(root: string): Promise<DesktopRuntimeFile[]> {
-  const entries = runtimeFiles(root)
+async function inventoryRuntimeConcurrently(root: string, platform: NodeJS.Platform): Promise<DesktopRuntimeFile[]> {
+  const entries = runtimeFiles(root, platform)
   const files: DesktopRuntimeFile[] = []
   const remaining = entries.values()
   let failed = false
@@ -126,7 +137,7 @@ export function writeDesktopRuntime(
   target: { platform: NodeJS.Platform; arch: string } = process,
 ): DesktopRuntimeDescriptor {
   return writeRuntimeDescriptor(root, {
-    ...runtimeMetadata(root, release, sharedNames, target), files: inventoryDesktopRuntime(root),
+    ...runtimeMetadata(root, release, sharedNames, target), files: inventoryDesktopRuntime(root, target.platform),
   })
 }
 
@@ -143,7 +154,7 @@ export async function writeDesktopRuntimeAsync(
   target: { platform: NodeJS.Platform; arch: string } = process,
 ): Promise<DesktopRuntimeDescriptor> {
   const metadata = runtimeMetadata(root, release, sharedNames, target)
-  return writeRuntimeDescriptor(root, { ...metadata, files: await inventoryRuntimeConcurrently(root) })
+  return writeRuntimeDescriptor(root, { ...metadata, files: await inventoryRuntimeConcurrently(root, target.platform) })
 }
 
 function runtimeMetadata(
@@ -227,7 +238,7 @@ export async function verifyDesktopRuntime(
       throw new Error(`desktop runtime: shared package metadata mismatch for ${entry.name}`)
     }
   }
-  const actual = await inventoryRuntimeConcurrently(root)
+  const actual = await inventoryRuntimeConcurrently(root, target.platform)
   // Windows has no portable Unix executable permission bits.
   const comparable = (items: readonly DesktopRuntimeFile[]): unknown => process.platform === 'win32'
     ? items.map(({ executable: _executable, ...item }) => item) : items

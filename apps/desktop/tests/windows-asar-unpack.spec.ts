@@ -352,11 +352,11 @@ it.each(['sharedPackages', 'release', 'files'] as const)('rejects changed archiv
   await expect(verifyRuntimeArchive(join(input.resources, 'app.asar'), expected)).rejects.toThrow('archived descriptor differs')
 })
 
-it.each(['missing', 'extra'] as const)('rejects %s archived files', async (state) => {
+it.each(['missing', 'extra', 'extra Finder metadata'] as const)('rejects %s archived files', async (state) => {
   const input = await fixture(false)
   const expected = await seal(input)
   if (state === 'missing') await rm(join(input.source, 'node_modules/foo/companion.json'))
-  else await writeFile(join(input.source, 'extra.json'), '{}')
+  else await writeFile(join(input.source, state === 'extra' ? 'extra.json' : '.DS_Store'), '{}')
   await packageFixture(input)
   await expect(verifyRuntimeArchive(join(input.resources, 'app.asar'), expected)).rejects.toThrow('ASAR integrity')
 })

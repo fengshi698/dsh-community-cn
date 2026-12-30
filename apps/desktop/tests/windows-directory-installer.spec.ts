@@ -1,9 +1,12 @@
 /** The pinned builder template keeps its registration flow around staged directory replacement. */
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { expect, it } from 'vitest'
-import { directoryInstallerExits, directoryInstallSection, directoryInstallUtil, directoryUninstaller } from '../scripts/windows-directory-installer.mjs'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import {
+  directoryInstallerExits, directoryInstallSection, directoryInstallUtil, directoryUninstaller, installWindowsDirectoryInstaller,
+} from '../scripts/windows-directory-installer.mjs'
 
 const require = createRequire(import.meta.url)
 const section = readFileSync(join(dirname(require.resolve('app-builder-lib/package.json')),
@@ -70,3 +73,56 @@ it.each(['!include installer.nsh', '!insertmacro setLinkVars', '!insertmacro ins
     expect(() => directoryInstallSection(`${section}\n${point}`)).toThrow('Desktop NSIS template changed')
   },
 )
+
+it('selects community or official resources before the pinned builder includes installer.nsh', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'nsis-header-'))
+  const include = join(import.meta.dirname, '../scripts/installer.nsh')
+  const script = readFileSync(join(dirname(require.resolve('app-builder-lib/package.json')), 'templates/nsis/installer.nsi'), 'utf8')
+  require('app-builder-lib')
+  const tools = require('app-builder-lib/out/toolsets/windows.js') as { getNsisPluginsPath(): Promise<string> }
+  const archive = require('app-builder-lib/out/toolsets/7zip.js') as { getPath7za(): Promise<string> }
+  const plugins = vi.spyOn(tools, 'getNsisPluginsPath').mockResolvedValue(directory)
+  const sevenZip = vi.spyOn(archive, 'getPath7za').mockResolvedValue(include)
+  onTestFinished(() => {
+    plugins.mockRestore()
+    sevenZip.mockRestore()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  installWindowsDirectoryInstaller()
+  const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js') as {
+    NsisTarget: new (packager: object, out: string, name: string, helper: object) => {
+      computeCommonInstallerScriptHeader(): Promise<string>
+      computeFinalScript(script: string, installer: boolean, archs: Map<number, string>): Promise<string>
+    }
+  }
+  for (const [id, channel] of [
+    ['org.dshcommunity.desktop', 'stable'],
+    ['org.dshcommunity.desktop.preview', 'preview'],
+    ['com.deepseek.harness', undefined],
+  ] as const) {
+    const target = new NsisTarget({
+      appInfo: { id, updaterCacheDirName: 'fixture-updater' },
+      info: { buildResourcesDir: directory, metadata: {}, cancellationToken: { cancelled: false } },
+      config: { nsis: { include } }, fileAssociations: [], resourceList: [],
+      getResource: async (file?: string) => file === include ? include : null,
+      getTempFile: async (name: string) => join(directory, name),
+      signIf: async () => {},
+    }, directory, 'nsis', { refCount: 0 })
+    const header = await target.computeCommonInstallerScriptHeader()
+    const marker = '!include "' + include + '"'
+    expect(header).toContain(marker)
+    for (const installer of [true, false]) {
+      const body = await target.computeFinalScript(script, installer, new Map())
+      const combined = header + body
+      const definitions = combined.slice(0, combined.indexOf(marker))
+      expect(body).not.toContain('!define DSH_COMMUNITY_CHANNEL')
+      if (channel === undefined) expect(combined).not.toContain('DSH_COMMUNITY_CHANNEL')
+      else {
+        expect(definitions).toContain('!define DSH_COMMUNITY_CHANNEL "' + channel + '"')
+        expect(combined.match(/!define DSH_COMMUNITY_CHANNEL/gu)).toHaveLength(1)
+      }
+    }
+  }
+  expect(plugins).toHaveBeenCalledTimes(3)
+  expect(sevenZip).toHaveBeenCalledTimes(6)
+})

@@ -2,6 +2,10 @@
 
 English | [中文](README.zh.md)
 
+For an existing local community installer, use the [community acceptance procedure](../../../../docs/community/acceptance.md). The following workflow downloads an upstream Actions artifact.
+
+The community chat check uses a fresh UUID to bind a synthetic key to one port on `127.0.0.1`. The launcher supplies the fixture argument and types the key into Welcome in the disposable profile.
+
 Use a disposable graphical user account on Windows x64, Linux x64, or macOS arm64. The Windows test runs the per-user installer, which can update an existing installation and its registry entries. The application can register protocol handlers and create its default workspace under Documents. Discard the test account or VM after use.
 
 Install repository dependencies and build workspace packages with `pnpm install --frozen-lockfile` and `pnpm run build:artifacts`. Authenticate the GitHub CLI with read access to the repository's Actions artifacts. On Linux, enable an XDG Documents directory (`xdg-user-dir DOCUMENTS` must return a directory distinct from the home directory) and supply a graphical display. A virtual display works:

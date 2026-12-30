@@ -377,6 +377,15 @@ describe('package payload constraints', () => {
     ])
   })
 
+  it.each(['cordis.patch.yml', 'LICENSE.cn-mirror', 'UPSTREAM.md'])('requires %s in the private community plugin payload', (omitted) => {
+    const dir = 'packages/skill/tool-cn-mirror'
+    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+    const files = manifest.files!.filter(file => file !== omitted)
+    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+      .toEqual([expect.stringContaining(`package.json files must be ${JSON.stringify(manifest.files)}`)])
+    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+  })
+
   it('publishes tools entry points and shared runtime chunks', () => {
     const dir = 'packages/core/tools'
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']

@@ -1,4 +1,5 @@
 import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
+import type { DesktopLoginShellResult } from '../src/login-shell-environment.ts'
 import type { DesktopHostProcessOptions } from '../src/host-process.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
@@ -7,6 +8,7 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
 import { WELCOME_IPC } from '../src/welcome-api.ts'
@@ -14,7 +16,7 @@ import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
-import { writeCrashReport } from '../src/crash-report.ts'
+import { CRASH_REPORTS_RETAINED, crashReportFileName, pruneCrashReports, writeCrashReport } from '../src/crash-report.ts'
 import { runOperationReportJob } from '../src/operation-report-job.ts'
 
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
@@ -38,7 +40,7 @@ vi.mock('../src/operation-report-job.ts', () => ({ runOperationReportJob: vi.fn(
 vi.mock('../src/crash-report.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/crash-report.ts')>(),
   writeCrashReport: vi.fn<(...args: unknown[]) => Promise<string | undefined>>(),
-  pruneCrashReports: vi.fn(async () => {}),
+  pruneCrashReports: vi.fn<typeof pruneCrashReports>(async () => {}),
 }))
 
 const harness = await vi.hoisted(async () => {
@@ -78,7 +80,7 @@ const harness = await vi.hoisted(async () => {
   const platformDispose = vi.fn(() => platformDisposeDeferred?.promise ?? Promise.resolve())
   let platformCloseDeferred: ReturnType<typeof deferred> | undefined
   const platformCloseAndWait = vi.fn(() => platformCloseDeferred?.promise ?? Promise.resolve())
-  const readLoginShell = async (base: NodeJS.ProcessEnv) => ({
+  const readLoginShell = async (base: NodeJS.ProcessEnv): Promise<DesktopLoginShellResult> => ({
     environment: { ...base, DSH_TEST_LOGIN_SHELL: 'login' }, failures: [{ shell: '/account/shell', reason: 'timeout' }],
   })
   const loginShell = vi.fn((base: NodeJS.ProcessEnv, _config: unknown, _options: { signal?: AbortSignal }) => readLoginShell(base))
@@ -111,6 +113,7 @@ const harness = await vi.hoisted(async () => {
     })
     readonly shown = deferred()
     readonly show = vi.fn(() => { this.shown.resolve() })
+    readonly showInactive = vi.fn(() => { this.shown.resolve() })
     readonly hide = vi.fn()
     readonly focus = vi.fn()
     readonly moveTop = vi.fn()
@@ -142,7 +145,7 @@ const harness = await vi.hoisted(async () => {
     isEnabled() { return this.enabled }
     focused = true
     isFocused() { return this.focused }
-    async loadFile() {}
+    readonly loadFile = vi.fn(async (_path: string) => {})
     async loadURL(url: string) {
       this.urls.push(url)
       this.webContents.mainFrame.url = url
@@ -175,6 +178,9 @@ const harness = await vi.hoisted(async () => {
   class FakeHost {
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock'): Promise<'session' | 'background' | null> => null)
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
+    readonly startSignIn = vi.fn(async (): Promise<AccountView> => ({
+      status: 'signed-out', attempt: null, links: { usageUrl: 'https://platform.example/usage', topUpUrl: 'https://platform.example/top_up' },
+    }))
     url = 'http://127.0.0.1:3080/'
     fetch = vi.fn(async () => Response.json({ hasApiKey: true, writable: true, localePreference: null, themePreference: 'system' }))
     readonly ready = deferred()
@@ -199,10 +205,12 @@ const harness = await vi.hoisted(async () => {
     getPreferredSystemLanguages: () => ['en-US'],
     getVersion: () => '1.0.0',
     getAppPath: (): string => 'desktop-test-app',
-    setAppLogsPath: vi.fn(),
+    setAppLogsPath: vi.fn<(path?: string) => void>(),
     getPath: vi.fn<(name: string) => string>(),
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: vi.fn(() => true),
+    setPath: vi.fn<(name: string, path: string) => void>(),
+    setAppUserModelId: vi.fn(),
     setAsDefaultProtocolClient: vi.fn(),
     commandLine: { getSwitchValue: vi.fn((_name: string) => '') },
     exit: vi.fn(),
@@ -283,6 +291,7 @@ const harness = await vi.hoisted(async () => {
     get dialogShown() { return dialogShown }, get quitCompleted() { return quitCompleted },
     get policyBlocked() { return policyBlocked },
     packageChannel: undefined as string | undefined,
+    packageAppId: 'com.deepseek.dsh',
     get embeddedPolicy() { return embeddedPolicy },
     set embeddedPolicy(value: unknown) { embeddedPolicy = value },
     nextNavigation() { navigated = deferred(); return navigated.promise },
@@ -318,6 +327,7 @@ const harness = await vi.hoisted(async () => {
       navigated = deferred(); dialogShown = deferred(); quitCompleted = deferred()
       policyBlocked = deferred()
       harness.packageChannel = undefined
+      harness.packageAppId = 'com.deepseek.dsh'
       embeddedPolicy = undefined
       fileDrag.install.mockReset()
       fileDrag.dispose.mockReset().mockResolvedValue(undefined)
@@ -367,13 +377,22 @@ vi.mock('../src/background-notice.ts', () => ({ DesktopBackgroundNotice: class {
   readonly close = harness.backgroundNotice.close
   readonly dispose = harness.backgroundNotice.dispose
 } }))
+function testManifest(): string {
+  return JSON.stringify({ dshDesktopAppId: harness.packageAppId, dshMandatoryUpdatePolicy: harness.embeddedPolicy,
+    dshDesktopUpdateChannel: harness.packageChannel })
+}
+
+vi.mock('node:fs', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs')>()
+  return { ...original, readFileSync: (path: Parameters<typeof original.readFileSync>[0], encoding?: 'utf8') => {
+    if (path === join('desktop-test-app', 'package.json')) return testManifest()
+    return encoding === undefined ? original.readFileSync(path) : original.readFileSync(path, encoding)
+  } }
+})
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
-    if (path === join('desktop-test-app', 'package.json')) {
-      return Promise.resolve(JSON.stringify({ dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy,
-        dshDesktopUpdateChannel: harness.packageChannel }))
-    }
+    if (path === join('desktop-test-app', 'package.json')) return Promise.resolve(testManifest())
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }
 })
@@ -465,7 +484,11 @@ vi.mock('../src/welcome-backend.ts', () => ({
       readLocalePreference: async () => null,
       read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
       save: async () => ({ ok: true }),
-      account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
+      account: {
+        watch: harness.watchAccount,
+        start: harness.hosts.at(-1)!.startSignIn,
+        state: async () => ({ status: 'signed-out', attempt: null }),
+      },
     }
   },
 }))
@@ -506,7 +529,11 @@ beforeEach(() => {
   harness.reset()
   const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
-  harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
+  harness.app.getPath.mockImplementation((name) => {
+    if (name === 'logs') return harness.app.setAppLogsPath.mock.lastCall?.[0] ?? join(userData, 'desktop-test-logs')
+    const configured = harness.app.setPath.mock.calls.find(([key]) => key === name)
+    return configured?.[1] ?? (name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
+  })
   vi.mocked(writeCrashReport).mockResolvedValue(join(harness.app.getPath('logs'), 'crash-test.log'))
   harness.dialog.showMessageBox.mockImplementation((options: { title?: string }) => {
     if (options.title !== en.startupFailed && options.title !== zh.startupFailed) return Promise.resolve({ response: 1 })
@@ -544,6 +571,104 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('enters the workspace directly with saved credentials in a community build', async () => {
+    harness.packageAppId = 'org.dshcommunity.desktop.preview'
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.fetch.mockImplementation(async () => Response.json({
+      loggedIn: true, hasApiKey: true, writable: true, localePreference: null, themePreference: 'system',
+    }))
+    host.ready.resolve()
+    await harness.navigated.promise
+    await vi.waitFor(() => { expect(harness.windows[0]?.show).toHaveBeenCalled() })
+    expect(harness.handlers.has(WELCOME_IPC.skip)).toBe(false)
+  })
+
+  it('pins a packaged community identity before the instance lock and on Host creation', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' })
+    const appData = harness.app.getPath('appData')
+    const root = join(appData, 'DSHCommunity', 'preview')
+    const officialHome = join(appData, '.dsh')
+    const loginPath = join(appData, 'login bin')
+    harness.packageAppId = 'org.dshcommunity.desktop.preview'
+    harness.embeddedPolicy = { origin: 'https://policy.example.test' }
+    const fetchPolicy = vi.fn(async () => new Response(null, { status: 503 }))
+    vi.stubGlobal('fetch', fetchPolicy)
+    vi.stubEnv('DSH_DESKTOP_APP_ID', 'org.dshcommunity.desktop')
+    vi.stubEnv('DSH_HOME', officialHome)
+    harness.loginShell.mockResolvedValue({ environment: { DSH_HOME: officialHome, PATH: loginPath }, failures: [] })
+    await readyForUpdate()
+    expect(harness.app.setPath.mock.calls).toEqual([['userData', join(root, 'electron')], ['sessionData', join(root, 'electron')]])
+    expect(harness.app.setPath).toHaveBeenCalledBefore(harness.app.requestSingleInstanceLock)
+    expect(harness.app.getPath('userData')).toBe(join(root, 'electron'))
+    expect(harness.app.setAppUserModelId).toHaveBeenCalledExactlyOnceWith('org.dshcommunity.desktop.preview')
+    expect(harness.protocolHandle).toHaveBeenCalledWith('dsh-app', expect.any(Function))
+    expect(harness.app.setAsDefaultProtocolClient).toHaveBeenCalledExactlyOnceWith('dsh-community-preview')
+    expect(harness.hosts[0]!.options).toMatchObject({ communityHome: join(root, 'home'), environment: { PATH: loginPath } })
+    expect(harness.app.setAboutPanelOptions).toHaveBeenCalledWith(expect.objectContaining({ applicationName: 'DSH Community Preview' }))
+    expect(applicationMenuItems().map(item => item.label)).toEqual(expect.arrayContaining([en.cliCommandMenu, en.checkUpdatesMenu]))
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')).toMatchObject({ kind: 'unchanged' })
+    harness.powerMonitor.emit('resume')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchPolicy).not.toHaveBeenCalled()
+    expect(harness.updateCheck).not.toHaveBeenCalled()
+  })
+
+  it('prunes only the preview development channel crash reports on macOS', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin' })
+    harness.app.isPackaged = false
+    harness.packageAppId = 'org.dshcommunity.desktop.preview'
+    vi.stubEnv('DSH_DESKTOP_APP_ID', 'org.dshcommunity.desktop')
+    vi.stubEnv('DSH_DESKTOP_DEV_APP', '1')
+    const official = harness.app.getPath('logs')
+    const communityRoot = join(harness.app.getPath('appData'), 'DSHCommunity')
+    const preview = join(communityRoot, 'preview', 'electron', 'logs')
+    const stable = join(communityRoot, 'stable', 'electron', 'logs')
+    const reports = Array.from({ length: CRASH_REPORTS_RETAINED + 1 }, (_, index) =>
+      crashReportFileName(new Date(Date.UTC(2026, 8, 1 + index)), 'main'))
+    for (const directory of [official, preview, stable]) {
+      mkdirSync(directory, { recursive: true })
+      for (const name of reports) writeFileSync(join(directory, name), directory)
+    }
+    const actualReports = await vi.importActual<typeof import('../src/crash-report.ts')>('../src/crash-report.ts')
+    let prune: Promise<void> | undefined
+    vi.mocked(pruneCrashReports).mockImplementationOnce((directory) => { prune = actualReports.pruneCrashReports(directory); return prune })
+    await readyForUpdate()
+    await prune
+    expect(harness.app.setAppLogsPath).toHaveBeenCalledExactlyOnceWith(preview)
+    expect(readdirSync(preview).sort()).toEqual(reports.slice(1))
+    for (const directory of [official, stable]) {
+      expect(readdirSync(directory).sort()).toEqual(reports)
+      for (const name of reports) expect(readFileSync(join(directory, name), 'utf8')).toBe(directory)
+    }
+  })
+
+  it('opens the workspace welcome document when a preview manifest lives in a separate directory', async () => {
+    harness.app.isPackaged = false
+    harness.packageAppId = 'org.dshcommunity.desktop.preview'
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, hasApiKey: false, writable: true, localePreference: null, themePreference: 'system' }))
+    host.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    expect(harness.windows[1]!.loadFile).toHaveBeenCalledExactlyOnceWith(fileURLToPath(new URL('../renderer/welcome.html', import.meta.url)))
+  })
+
+  it('keeps a packaged official launch official when the parent supplies a community ID', async () => {
+    vi.stubEnv('DSH_DESKTOP_APP_ID', 'org.dshcommunity.desktop.preview')
+    await readyForUpdate()
+    expect(harness.app.setPath).not.toHaveBeenCalled()
+    expect(harness.app.setAsDefaultProtocolClient).toHaveBeenCalledExactlyOnceWith('dsh')
+    expect(harness.hosts[0]!.options.communityHome).toBeUndefined()
+  })
+
   it('starts the packaged Linux Host with Electron Node mode and the archived dsh directory', async () => {
     vi.stubGlobal('process', { ...process, platform: 'linux' })
     harness.app.isPackaged = true

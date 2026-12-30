@@ -4,6 +4,7 @@ import type { URL } from 'node:url'
 import type { AppUpdater, UpdateCheckResult } from 'electron-updater'
 import { GenericProvider } from 'electron-updater/out/providers/GenericProvider.js'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider.js'
+import { CommunityUpdateError, type CommunityUpdates } from '../../community-update.ts'
 import type { DesktopUpdateChannel } from '../../update-channel.ts'
 import type { DesktopUpdateConfigVersion } from '../../update-settings.ts'
 
@@ -143,5 +144,31 @@ export function installDesktopUpdateProvider(
       throw error
     })
     return baseGetUpdateInfoAndProvider()
+  }
+}
+
+/**
+ * Bypass the disk feed and staging identifier. Only the channel cache name comes from the package.
+ * @param updater - AppUpdater owned by the running community build.
+ * @param community - Immutable community identity and approved source.
+ * @param installed - Actual shell version.
+ */
+export function installCommunityUpdateProvider(updater: AppUpdater, community: CommunityUpdates, installed: string): void {
+  const owner = updater as object as DesktopProviderUpdater
+  updater.disableWebInstaller = true
+  updater.disableDifferentialDownload = true
+  owner.getUpdateInfoAndProvider = async () => {
+    if (!community.enabled) throw new CommunityUpdateError('Community updates unavailable', 'DESKTOP_COMMUNITY_UPDATES_UNAVAILABLE')
+    await owner.app.whenReady()
+    const config = await owner.configOnDisk.value
+    if (!config || !('updaterCacheDirName' in config) || config.updaterCacheDirName !== community.identity.scheme + '-updater') {
+      throw new CommunityUpdateError('Community update cache mismatch', 'DESKTOP_COMMUNITY_UPDATE_CACHE_MISMATCH')
+    }
+    const signed = await community.latest(installed)
+    if (!signed) return { info: { version: installed }, provider: null }
+    const { release: { url, version, bytes }, sha512 } = signed
+    const info = { version, path: url, sha512, files: [{ url, sha512, size: bytes }] }
+    const provider = new GenericProvider({ provider: 'generic', url }, updater, owner.createProviderRuntimeOptions())
+    return { info, provider }
   }
 }

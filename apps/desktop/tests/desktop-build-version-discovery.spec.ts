@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { communityBuildEnv } from '../scripts/desktop-package-environment.mjs'
 import {
   desktopBuildDateSegment,
   suggestDesktopBuildVersion,
@@ -88,5 +89,15 @@ describe('desktop build version discovery', () => {
     ])
     await expect(suggestDesktopBuildVersion({ productVersion: PRERELEASE, target: 'win-x64', environment: {}, date: DATE, artifactsRoot }))
       .resolves.toBe(`${PRERELEASE}.${DATE}.3`)
+  })
+
+  it('numbers community builds from their own unsigned artifacts', async () => {
+    const artifactsRoot = await artifactsWith([
+      `dsh-community-preview-${PRERELEASE}.${DATE}.7-mac-arm64-unsigned.dmg`,
+      `deepseek-harness-${PRERELEASE}.${DATE}.10-mac-arm64-unsigned.dmg`,
+    ])
+    const environment = communityBuildEnv({}, 'mac-arm64')
+    await expect(suggestDesktopBuildVersion({ productVersion: PRERELEASE, target: 'mac-arm64', environment, date: DATE, artifactsRoot }))
+      .resolves.toBe(`${PRERELEASE}.${DATE}.8`)
   })
 })

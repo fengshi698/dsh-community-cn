@@ -69,6 +69,21 @@ describe('desktop package-set selection', () => {
     ]), { platform: 'win32', arch: 'x64' })).toThrow(/omit @deepseek-ai\/dsh-desktop-host/u)
   })
 
+  it('requires the local tool closure only for community builds', () => {
+    const name = '@deepseek-ai/dsh-tool-cn-mirror'
+    const available = new Map<string, PackedDesktopPackage>([
+      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh')],
+      ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
+    ])
+    const target = { platform: 'darwin', arch: 'arm64' } as const
+    expect(() => selectDesktopPackageClosure(available, target, true)).toThrow(name)
+    available.set(name, packed(name, { dependencies: { '@deepseek-ai/dsh-sandbox': '1.0.0' } }))
+    expect(() => selectDesktopPackageClosure(available, target, true)).toThrow(/unpacked package/u)
+    available.set('@deepseek-ai/dsh-sandbox', packed('@deepseek-ai/dsh-sandbox'))
+    expect(selectDesktopPackageClosure(available, target, true).map(entry => entry.manifest.name)).toContain(name)
+    expect(selectDesktopPackageClosure(available, target).map(entry => entry.manifest.name)).not.toContain(name)
+  })
+
   it('leaves independently published Office packages to npm resolution', () => {
     const available = new Map<string, PackedDesktopPackage>([
       ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', {

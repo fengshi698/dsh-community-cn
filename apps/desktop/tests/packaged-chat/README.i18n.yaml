@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop/tests/packaged-chat/README.md
 /run-a-packaged-desktop-conversation-smoke-test:
-  en: 735cab8e7f14fee9
-  zh: a7f807bcaed191b6
+  en: 64053711fd1c7757
+  zh: 52b011dbba909b10

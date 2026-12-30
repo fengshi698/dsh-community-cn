@@ -55,9 +55,14 @@ let disposeActiveHandlers: (() => void) | undefined
  * Replaces IPC ownership immediately; the caller closes the previous native window.
  * @param locale - shell-owned localized copy.
  * @param operations - credential write and this-launch-only skip actions.
+ * @param resources - Root of the Desktop application resources.
  * @returns the visible window; a failed load destroys it before rejecting.
  */
-export async function openWelcomeWindow(locale: DesktopLocale, operations: WelcomeOperations): Promise<BrowserWindow> {
+export async function openWelcomeWindow(
+  locale: DesktopLocale,
+  operations: WelcomeOperations,
+  resources = app.getAppPath(),
+): Promise<BrowserWindow> {
   const options = welcomeWindowOptions(process.platform, locale)
   const window = new BrowserWindow(options)
   disposeActiveHandlers?.()
@@ -118,7 +123,7 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => { event.preventDefault() })
   try {
-    await window.loadFile(join(app.getAppPath(), 'renderer', 'welcome.html'))
+    await window.loadFile(join(resources, 'renderer', 'welcome.html'))
   } catch (error) {
     disposeHandlers()
     if (!window.isDestroyed()) window.destroy()

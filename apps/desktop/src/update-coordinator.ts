@@ -7,7 +7,8 @@ import electronUpdater, { type AppUpdater, type ProgressInfo, type UpdateInfo, t
 import { gt, valid } from 'semver'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-executor.ts'
-import { installDesktopUpdateProvider } from './updates/electron-updater/provider.ts'
+import { CommunityUpdateError, type CommunityUpdates } from './community-update.ts'
+import { installCommunityUpdateProvider, installDesktopUpdateProvider } from './updates/electron-updater/provider.ts'
 import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-error.ts'
 import type { DesktopUpdateChannel } from './update-channel.ts'
 import type { DesktopUpdateConfigVersion } from './update-settings.ts'
@@ -20,6 +21,7 @@ const { autoUpdater } = electronUpdater
 export class DesktopUpdateCoordinator {
   private current: DesktopUpdateState = { phase: 'idle' }
   private release: { kind: 'none' } | { kind: 'checked' | 'downloaded' | 'handed-off'; version: string } = { kind: 'none' }
+  private pendingFile: string | undefined
   private disposed = false
   private generation = 0
   private switching = 0
@@ -58,6 +60,7 @@ export class DesktopUpdateCoordinator {
    * @param downloadResult - Once per completed download attempt, including platform preparation failures.
    * @param channel - Initial runtime channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
+   * @param community - Build-owned community policy, including when no source is approved.
    * @param feedState - Samples current settings config generation, unlock status, and bundled dsh version for feed headers.
    */
   constructor(
@@ -74,15 +77,20 @@ export class DesktopUpdateCoordinator {
       readonly unlocked: boolean
       readonly bundledDshVersion?: string
     },
+    private readonly community?: CommunityUpdates,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
       // Real-Electron qualification exercises the pinned dependency integration.
       const transportOwner = updater as AppUpdater & { httpExecutor: DesktopUpdateHttpExecutor }
       transportOwner.httpExecutor = new DesktopUpdateHttpExecutor(
-        Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
+        community ? 60_000 : Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
         (authInfo, callback) => { updater.emit('login', authInfo, callback) },
+        community === undefined,
       )
+    }
+    if (community) installCommunityUpdateProvider(updater, community, this.currentVersion())
+    else if (updater === autoUpdater) {
       installDesktopUpdateProvider(updater, () => {
         const state = this.feedState?.()
         const clientVersion = this.currentVersion()
@@ -97,7 +105,11 @@ export class DesktopUpdateCoordinator {
     }
     this.updater.autoDownload = false
     this.updater.autoInstallOnAppQuit = false
-    selectUpdateChannel(this.updater, channel)
+    if (this.community) {
+      this.updater.channel = this.community.identity.channel
+      this.updater.allowDowngrade = false
+      this.updater.allowPrerelease = this.community.identity.channel === 'preview'
+    } else selectUpdateChannel(this.updater, channel)
     this.updater.on('download-progress', this.onProgress)
     this.updater.on('update-downloaded', this.onDownloaded)
     this.updater.on('error', this.onError)
@@ -139,6 +151,7 @@ export class DesktopUpdateCoordinator {
     persist: () => Promise<void>,
   ): Promise<'applied' | 'unchanged'> {
     this.assertLive()
+    if (this.community) return Promise.resolve('unchanged')
     if (this.installOperation !== undefined || this.current.phase === 'installing' || this.release.kind === 'handed-off') {
       return Promise.reject(new Error('desktop update: installation is in progress'))
     }
@@ -178,7 +191,10 @@ export class DesktopUpdateCoordinator {
     this.assertLive()
     if (this.configurationError !== undefined || this.switching > 0
       || this.downloadOperation !== undefined || this.installOperation !== undefined || this.downloaded) return this.current
-    if (!manual && this.current.phase === 'error' && this.current.failedOperation === 'download') return this.current
+    if (!manual && this.current.phase === 'error' && this.current.failedOperation === 'download' && this.candidate) {
+      if (!this.community || this.community.candidate) return this.current
+      this.revokeCommunityRelease()
+    }
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
       .finally(() => { this.checkOperation = undefined })
     const result = await this.checkOperation
@@ -205,16 +221,29 @@ export class DesktopUpdateCoordinator {
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
       this.setState({ phase: 'downloading', version, percent: 0 })
       try {
-        await this.updater.downloadUpdate(this.cancellation)
+        const release = this.community?.candidate
+        if (this.community && release?.version !== version) throw new CommunityUpdateError('Community release unavailable', 'DESKTOP_COMMUNITY_RELEASE_UNAVAILABLE')
+        const files = await this.updater.downloadUpdate(this.cancellation)
+        if (generation !== this.generation) return this.current
+        if (this.community && release) {
+          const [file] = files
+          if (files.length !== 1 || !file || !await this.community.canInstall(release, file)) {
+            throw new CommunityUpdateError('Community package verification failed', 'DESKTOP_COMMUNITY_PACKAGE_VERIFICATION_FAILED')
+          }
+          if (generation === this.generation) this.pendingFile = file
+        }
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
       } catch (error) {
         if (generation !== this.generation || this.disposed) return this.current
-        this.release = { kind: 'checked', version }
+        if (this.community && (this.downloaded || this.community.candidate?.version !== version)) this.revokeCommunityRelease()
+        else this.release = { kind: 'checked', version }
         this.downloadResult?.(false, error instanceof DesktopUpdatePreparationError ? error.kind : 'download_failed')
         return this.setState(this.failure(error, 'download'))
+      } finally {
+        if (this.community && generation !== this.generation && !this.disposed) await this.discard(this.updater)
       }
     }).finally(() => { this.downloadOperation = undefined })
     return this.downloadOperation
@@ -234,8 +263,22 @@ export class DesktopUpdateCoordinator {
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version })
       try {
-        if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version })
+        if (!await this.beforeRestart()) {
+          if (!this.community) return this.setState({ phase: 'ready', version })
+          this.revokeCommunityRelease()
+          await this.discard(this.updater)
+          return this.setState({ phase: 'idle' })
+        }
         this.assertLive()
+        if (this.community) {
+          const release = this.community.candidate
+          if (release?.version !== version || !this.pendingFile || !await this.community.canInstall(release, this.pendingFile)) {
+            this.revokeCommunityRelease()
+            await this.discard(this.updater)
+            throw new CommunityUpdateError('Community package verification failed', 'DESKTOP_COMMUNITY_PACKAGE_VERIFICATION_FAILED')
+          }
+          this.assertLive()
+        }
         this.release = { kind: 'handed-off', version }
         this.updater.quitAndInstall(true, true)
         return this.current
@@ -247,9 +290,25 @@ export class DesktopUpdateCoordinator {
     return this.installOperation
   }
 
+  /** Invalidate community download confirmations before waiting for the underlying transfer to settle. */
+  cancelDownload(): void {
+    if (!this.community || !this.downloadOperation || this.installOperation) return
+    this.revokeCommunityRelease()
+    this.setState({ phase: 'idle' })
+  }
+
+  private revokeCommunityRelease(): void {
+    this.generation++
+    this.release = { kind: 'none' }
+    this.pendingFile = undefined
+    this.community?.revoke()
+    this.cancellation?.cancel()
+  }
+
   /** Remove owned listeners and prevent pending library operations from publishing into closed UI. */
   dispose(): void {
     this.disposed = true
+    if (this.community) this.revokeCommunityRelease()
     this.updater.off('download-progress', this.onProgress)
     this.updater.off('update-downloaded', this.onDownloaded)
     // Pending updater promises can still emit EventEmitter errors during shutdown.
@@ -276,7 +335,7 @@ export class DesktopUpdateCoordinator {
   private failure(error: unknown, failedOperation: 'check' | 'download' | 'install'): DesktopUpdateState {
     return { phase: 'error', ...this.target(), failedOperation,
       message: error instanceof Error ? error.message : String(error),
-      ...(failedOperation === 'download' ? downloadFailureDetails(error) : {}),
+      ...(failedOperation === 'download' && !(error instanceof CommunityUpdateError) ? downloadFailureDetails(error) : {}),
       ...(error instanceof DesktopUpdatePreparationError ? {
         preparationFailure: error.kind,
         ...(error.technicalDetails === undefined ? {} : { technicalDetails: error.technicalDetails }),
@@ -291,6 +350,10 @@ export class DesktopUpdateCoordinator {
     const generation = this.generation
     try {
       this.assertLive()
+      if (this.community) {
+        this.release = { kind: 'none' }
+        if (!this.community.enabled) return this.setState({ phase: 'idle' })
+      }
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
       const result = await this.updater.checkForUpdates()
       if (generation !== this.generation || this.disposed) return this.current

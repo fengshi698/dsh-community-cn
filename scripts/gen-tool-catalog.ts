@@ -94,6 +94,7 @@ import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import * as ToolSubagentOar from '@deepseek-ai/dsh-experimental-tool-subagent-oar'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
+import * as ToolCnMirror from '@deepseek-ai/dsh-tool-cn-mirror'
 import * as ToolWorkspaceDependencies from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import { githubSlug } from './verify-md-links.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -764,6 +765,35 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolWorktree)
     },
     note: 'Enabled through the Change requests & worktrees bundle on Web and Desktop; other profiles can select the standalone bundle. `enter_worktree` moves the Session into the worktree a name selects in the pool of the checkout it works in, creating a new branch and checkout from a pinned local commit under existing write permissions when none has that name. `exit_worktree` returns the Session to the checkout it came from; the branch and checkout remain.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-cn-mirror',
+    dir: 'tool-cn-mirror',
+    source: {
+      cn_doctor: 'packages/skill/tool-cn-mirror/src/diagnostic.ts',
+      cn_github_clone: 'packages/skill/tool-cn-mirror/src/git.ts',
+      cn_github_download: 'packages/skill/tool-cn-mirror/src/github-download.ts',
+      cn_npm_install: 'packages/skill/tool-cn-mirror/src/node.ts',
+      cn_pip_install: 'packages/skill/tool-cn-mirror/src/python.ts',
+      cn_prepare_tool: 'packages/skill/tool-cn-mirror/src/index.ts',
+      cn_video_compress: 'packages/skill/tool-cn-mirror/src/index.ts',
+    },
+    requires: ['community Desktop Host', 'ctx.tools', 'ctx.sandboxPolicy', 'a local Agent Session', 'ctx.fs for public workspace delivery', 'ctx.workspaceRuntime for Python and Node installation'],
+    writes: ['tool/call', 'tool/result', 'verified tools in the community home', 'verified public files, pinned Git checkouts, Python wheels, pnpm dependency trees and validated MP4 in the workspace'],
+    async mount(ctx) {
+      const home = resolve(root, '.tmp/tool-catalog/community')
+      ctx.provide('profileContext', {
+        name: 'desktop', dir: home, patchPath: '', installAnchor: '', home, cwd: home,
+        startedBundles: [], overlayPaths: [], telemetryDisabledEnv: undefined,
+      })
+      ctx.provide('communityToolTarget', 'darwin-arm64')
+      await ctx.plugin(SandboxPolicy)
+      ctx.provide('workspaceRuntime', {
+        ensure: () => Promise.reject(new Error('gen-tool-catalog: bundled runtime preparation is unavailable during schema harvest')),
+      })
+      await ctx.plugin(ToolCnMirror)
+    },
+    note: 'These tools require a separate registration with shellOnly disabled. The Desktop overlay uses the original shell tools. Preparation and video compression require a local writable Session and approval in workspace-write mode. GitHub delivery, cloning, Python wheel and pnpm installation, and explicit refreshes require approval. Cached diagnostics are offline.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-workspace-dependencies',

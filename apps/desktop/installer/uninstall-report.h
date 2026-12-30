@@ -6,7 +6,7 @@
 
 namespace uninstall_report {
 struct Session {
-    std::wstring text = L"DeepSeek Harness uninstall report\r\n";
+    std::wstring text = DSH_INSTALLER_PRODUCT L" uninstall report\r\n";
     std::wstring path;
     bool issues = false;
     bool mainBlocked = false;
@@ -58,7 +58,11 @@ inline UINT Width(HWND parent) {
 }
 inline bool Save(HWND parent, Session& session, LPCWSTR caption, LPCWSTR failed) {
     for (;;) {
+#ifdef DSH_OFFICIAL_INSTALLER_NAME
         WCHAR filename[32768] = L"DeepSeek-Harness-uninstall-report.txt";
+#else
+        WCHAR filename[32768] = DSH_INSTALLER_PRODUCT L"-uninstall-report.txt";
+#endif
         OPENFILENAMEW picker{};
         picker.lStructSize = sizeof(picker);
         picker.hwndOwner = parent;

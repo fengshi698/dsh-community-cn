@@ -8,7 +8,9 @@ import { AppInfo, Packager } from 'app-builder-lib'
 import { expandMacro } from 'app-builder-lib/out/util/macroExpander.js'
 import { describe, expect, it, vi } from 'vitest'
 
-const { execute, write } = vi.hoisted(() => ({ execute: vi.fn(async () => undefined), write: vi.fn(async () => undefined) }))
+const { execute, write } = vi.hoisted(() => ({
+  execute: vi.fn(async (): Promise<unknown> => undefined), write: vi.fn(async () => undefined),
+}))
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>()
   const { promisify } = await import('node:util')
@@ -164,4 +166,68 @@ describe('installer preparation preserves application dependencies', () => {
     const packaged = new Set(config.files.filter((entry): entry is string => typeof entry === 'string'))
     for (const name of referenced) expect(packaged.has(`lib/${name}`)).toBe(true)
   })
+})
+
+it.each(['mac-arm64', 'win-x64'] as const)('uses only local community preview branding for %s', async (target) => {
+  const { communityBuildEnv } = await import('../scripts/desktop-package-environment.mjs')
+  const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+  const config = createElectronBuilderConfig(communityBuildEnv({}, target))
+  const directory = join(import.meta.dirname, '../resources/community/local-preview')
+  expect(config.extraMetadata.author).toEqual({ name: 'DSH Community Preview' })
+  expect(config.extraMetadata.desktopName).toBe('dsh-community-preview.desktop')
+  expect(config.extraMetadata.dshCommunityUpdates).toBeUndefined()
+  expect(config.extraResources).toContainEqual({ from: join(directory, 'icon-windows.png'), to: 'icon.png' })
+  expect(config.mac.icon).toBe(join(directory, 'icon-macos.png'))
+  expect(config.win.icon).toBe(join(directory, 'icon-windows.png'))
+  const assets = ['icon-windows.png', 'icon-macos.png']
+  if (target === 'win-x64') {
+    expect(config.extraResources).toContainEqual({ from: join(directory, 'tray-windows.ico'), to: 'tray.ico' })
+    await config.beforeBuild()
+    expect(execute).toHaveBeenLastCalledWith('powershell.exe', expect.arrayContaining(['-AssetDirectory', directory]), expect.anything())
+    assets.push('tray-windows.ico', 'brand.png', 'brand-2x.png', 'brand-dark.png', 'brand-dark-2x.png', 'uninstaller-sidebar.png')
+  }
+  for (const asset of assets) {
+    const official = asset.startsWith('icon-') || asset.startsWith('tray-') ? 'resources' : 'installer/assets'
+    const bytes = readFileSync(join(directory, asset))
+    expect(bytes.length).toBeGreaterThan(0)
+    expect(bytes.equals(readFileSync(join(import.meta.dirname, '..', official, asset)))).toBe(false)
+  }
+})
+
+it.each([
+  ['1.0.0', '1.0.0.0'], ['0.4.0-rc.1.20261227.1', '0.4.0.0'],
+])('checks separate NSIS and application version strings for %s', async (version, productVersion) => {
+  const { communityChannels } = await import('../src/community.ts')
+  const { verifyApplication } = await import('../../../scripts/community/release-native.ts')
+  const { communityBuildEnv } = await import('../scripts/desktop-package-environment.mjs')
+  const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+  const config = createElectronBuilderConfig(communityBuildEnv({}, 'win-x64'))
+  const identity = communityChannels.preview
+  expect(config.buildVersion).toBeDefined()
+  const packager = new Packager({ projectDir: tmpdir() })
+  Object.defineProperties(packager, {
+    config: { value: { ...config, buildVersion: version } },
+    metadata: { value: { ...config.extraMetadata, version } },
+  })
+  vi.stubEnv('BUILD_NUMBER', '99')
+  try {
+    const info = new AppInfo(packager, undefined)
+    const installer = { ProductName: info.productName, ProductVersion: info.version, FileVersion: info.buildVersion }
+    const app = { ...installer, ProductVersion: info.getVersionInWeirdWindowsForm() }
+    expect(app.ProductVersion).toBe(productVersion)
+    const payload = { executable: 'program.exe', resources: 'resources', bundle: '', [Symbol.asyncDispose]: async () => {} }
+    const check = async (setup: object, program: object) => {
+      execute.mockReset()
+      for (const resource of [setup, program]) execute.mockResolvedValueOnce({ stdout: JSON.stringify(resource) })
+      await verifyApplication('installer.exe', 'exe', payload, identity, version, { publisher: 'a'.repeat(64), signingIdentity: undefined })
+    }
+    await expect(check(installer, app)).resolves.toBeUndefined()
+    await expect(check(app, app)).rejects.toThrow()
+    await expect(check(installer, installer)).rejects.toThrow()
+    await expect(check(installer, { ...app, FileVersion: '0.4.0-rc.2' })).rejects.toThrow()
+    await expect(check(installer, { ...app, ProductName: 'Wrong' })).rejects.toThrow()
+  } finally {
+    vi.unstubAllEnvs()
+    execute.mockReset()
+  }
 })

@@ -1044,6 +1044,23 @@ Types: [ScopeKey](scope.zh.md)
 
 Source: [`packages/core/tools/src/index.ts`](../../packages/core/tools/src/index.ts)
 
+<a id="ctxworkspaceruntime--workspaceruntime"></a>
+
+### `ctx.workspaceRuntime` — `WorkspaceRuntime`
+
+Runtime preparation shared by consumers of one Loader row.
+
+```ts cordis-catalog
+/**
+ * Prepare the configured payload on demand. Concurrent calls share the same attempt.
+ * @returns Absolute bundled runtime paths. A failed attempt can be retried while the row is active.
+ * @throws {WorkspaceDependencyError} If preparation fails or the row has been disposed.
+ */
+ensure(): Promise<WorkspaceDependencies>
+```
+
+Source: [`packages/skill/tool-workspace-dependencies/src/index.ts`](../../packages/skill/tool-workspace-dependencies/src/index.ts)
+
 <a id="tools-events"></a>
 
 ### `tools/*` events

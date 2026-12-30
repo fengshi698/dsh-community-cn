@@ -34,7 +34,18 @@ function watchWorkspaceInitialization(context) {
   return failures
 }
 
-async function verifyConversation(browser, mock, prompt, reply, key, progress, stage, workspaceFailures) {
+/**
+ * @param browser - Desktop connection exposing contexts and connection state.
+ * @param mock - Loopback model with completed request records.
+ * @param prompt - Unique user input.
+ * @param reply - Expected full assistant body.
+ * @param key - Generated test value. Omit after community welcome to reject a second credential prompt.
+ * @param progress - Mutable diagnostics for the submitting page and request.
+ * @param stage - Receives the current operation name.
+ * @param workspaceFailures - Observed workspace initialization errors by page.
+ * @returns Resolves after the matching request, visible reply and editable composer.
+ */
+export async function verifyConversation(browser, mock, prompt, reply, key, progress, stage, workspaceFailures) {
   const deadline = Date.now() + 120_000
   let submitted = false
   let submittedPage
@@ -48,6 +59,7 @@ async function verifyConversation(browser, mock, prompt, reply, key, progress, s
         throw new Error(`workspace/initializeDefault returned ok=false (${workspaceFailures.get(page)})`)
       }
       if (await page.locator('#api-key').isVisible()) {
+        if (!key) throw new Error('Unexpected second credential prompt')
         stage('configure API key')
         await page.locator('#api-key').click()
         await page.locator('#key-input').fill(key)
@@ -187,4 +199,4 @@ async function main() {
   console.log(`PASS ${process.platform}/${process.arch} run ${values.run} attempt ${values.attempt}: mock request and completed assistant reply verified`)
 }
 
-await main()
+if (import.meta.main) await main()

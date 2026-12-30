@@ -1,0 +1,49 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "resolveJsonModule": true,
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src",
+    "src/mingit.json"
+  ],
+  "references": [
+    { "path": "../../session/working-directory" },
+    { "path": "../tool-workspace-dependencies" },
+    { "path": "../../interaction/user-approval" },
+    { "path": "../../core/session" },
+    { "path": "../../boot/app-boot" },
+    { "path": "../../boot/plugin-manager" },
+    { "path": "../../account/deepseek-auth" },
+    { "path": "../../fs/fs" },
+    {
+      "path": "../../util/error"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../util/lazy-require"
+    }
+  ]
+}

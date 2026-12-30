@@ -1,81 +1,75 @@
-# DeepSeek Harness
+# DSH Community
 
 [English](README.md) | 中文
 
-DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。
+**DSH Community 是基于 [DeepSeek Harness 官方桌面版 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2) 独立维护的非官方社区版，面向国内网络环境。** 登录、聊天和命令审批沿用原版交互。社区版有独立的名称、图标、数据目录和更新通道。
 
-它构建于**一切皆插件**的架构之上，由 [Cordis](https://github.com/cordiverse/cordis) 驱动，其设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)。
+<a id="why-this-fork-exists"></a>
 
-文档：[https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
+## 为什么做这个版本
+
+你只是想问一句「这个视频有多长？」，助手可能就要调用 `ffprobe`。如果电脑上缺少这个工具，你可能得先找适合当前系统的安装包，等 GitHub Releases 下载完成，再手动配置 `PATH`，才能继续原来的任务。
+
+社区版把这一步放进原来的命令执行流程。通过原有权限检查后，桌面端会先查找已校验的缓存或能识别的本机安装。缺少可用工具时，它会自动下载对应版本，核对文件大小和 SHA-256 摘要，校验解压后的文件，再试运行程序。用户的原命令只执行一次，以后可以复用已校验的工具。
+
+| 想完成的任务 | 所需工具 | 下载来源 |
+| --- | --- | --- |
+| 查看视频时长、分辨率和编码 | FFprobe | 优先用 npmmirror，失败后尝试 npm |
+| 转码或压缩音视频 | FFmpeg | 清华 TUNA、阿里云、中科大和 PyPI |
+| 在 Windows x64 上操作代码仓库 | Git | 优先用华为云，失败后尝试 Git for Windows |
+| 在 Apple 芯片的 Mac 上操作代码仓库 | Git | 优先用第三方 GH-Proxy，失败后尝试 GitHub Releases |
+
+**哪些请求会经过镜像？** 桌面端只向镜像请求地址固定的公开工具安装包。聊天内容、本地音视频、仓库地址和凭据都不会发给这些镜像。`git clone` 和 `git push` 仍然使用你配置的远程地址。模型请求和其他网络流量也沿用原来的连接方式。
+
+<a id="developer-preview"></a>
 
 ## 开发者预览
 
-DeepSeek Harness 处于 _开发者预览_ 阶段，正在快速迭代。**未来将出现破坏兼容性的变更。**
+**macOS arm64 和 Windows x64** 的本地可写会话中，Bash 或 PowerShell 直接调用 `ffmpeg`、`ffprobe` 和 `git` 时会自动准备工具。只读会话、远程工作区、指定程序路径的命令和脚本内部调用维持原有行为。无需额外确认安装，系统 `PATH` 保持不变。
 
-运行本项目前，请阅读[安全说明](SAFETY.zh.md)。
+首次下载需要至少一个可访问的来源。所有来源都连不上时，Shell 会按原来的方式查找命令。社区版提供的 Git 支持本地操作和 HTTPS。需要 SSH 或 Git LFS 时，请安装支持这些功能的 Git 发行版。详见[工具准备与校验](packages/skill/tool-cn-mirror/README.zh.md)。
+
+当前仓库提供**源码预览版**。macOS 已在 Apple 芯片设备上实测，Windows 端已核验工具包，仍待真机运行验证。预览版尚未配置签名更新源。运行前请阅读[安全说明](SAFETY.zh.md)和[发行检查](docs/community/release.zh.md)。
 
 <a id="run"></a>
 
 ## 运行
 
-### 通过 `npm` 运行
-
-安装 `Node.js`，然后运行：
-
-```sh
-npx @deepseek-ai/dsh web
-```
-
-该命令默认会在 `http://127.0.0.1:3080` 启动 Web UI，本机启动时还会用默认浏览器打开页面。通过 SSH 启动时只打印宿主机 URL，因为本地转发地址由 SSH 客户端或编辑器持有。传入 `--no-open` 可仅运行服务器而不打开浏览器。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
-
 <a id="run-from-source"></a>
 
 ### 从源码运行
 
-如需从仓库源码运行：
+如需体验 **DSH Community Preview**，请先安装 Git、Node.js 24.22.3、pnpm 11.28.5，并按[开发指南](docs/development.zh.md)准备系统编译工具。从源码构建仍需单独下载依赖和 Electron。
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
-pnpm install
+git clone https://github.com/fengshi698/dsh-community.git
+cd dsh-community
+pnpm install --frozen-lockfile
 pnpm run build
-pnpm dsh web
+pnpm --dir apps/desktop run start --community
 ```
 
-`pnpm run build` 会准备仓库产物。`pnpm dsh web` 会直接使用这些已构建产物，不会重新构建。
+打开一个包含视频的本地可写工作区，试着问「请用 FFprobe 查看这个视频的时长和分辨率」。聊天里仍然显示原来的命令。首次使用可能需要多等一会儿，让桌面端准备好工具。
+
+<a id="run-from-npm"></a>
+
+### 通过 npm 运行
+
+如需使用上游 Web 界面，可执行 `npx @deepseek-ai/dsh web`，或在完成源码构建后执行 `pnpm dsh web`。这两个入口都不会启用社区桌面版的工具下载功能。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
+
+<a id="community-and-support"></a>
 
 ## 社区与支持
 
-- 通过 [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions) 提交反馈或 bug 报告。
-- 为你的插件仓库添加 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，便于被发现。
-- 欢迎加入 DeepSeek Harness 企微群！扫描下方二维码填写入群问卷，小助手会定期发送入群邀请。
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">入群问卷</th>
-      <th align="center">微信公众号</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center"><a href="https://trtgsjkv6r.feishu.cn/share/base/form/shrcnIt5twSVdLGD52KJBckGCgg"><img src="https://cdn.deepseek.com/harness/readme/community-wecom-survey.png" alt="DeepSeek Harness 入群问卷二维码" width="180" height="180"></a></td>
-      <td align="center"><img src="https://cdn.deepseek.com/harness/readme/community-wechat-official-account.png" alt="DeepSeek Harness 团队微信公众号二维码" width="180" height="180"></td>
-    </tr>
-  </tbody>
-</table>
+社区版遇到问题，请在 [DSH Community Issues](https://github.com/fengshi698/dsh-community/issues) 提交反馈，注明操作系统、处理器架构、工具名称和错误信息。发布前请删去 API Key、私有地址和个人路径。
 
 ## 参与贡献
 
-参见 [CONTRIBUTING.md](CONTRIBUTING.zh.md)。
+请阅读[贡献指南](CONTRIBUTING.zh.md)。桌面端的部分实现改编自 [dsh-cn-mirror](packages/skill/tool-cn-mirror/UPSTREAM.md)，遵循其 [MIT 许可](packages/skill/tool-cn-mirror/LICENSE.cn-mirror)。
 
 ## 开发
 
-请先阅读[开发指南](docs/development.zh.md)与[架构文档](docs/architecture.zh.md)。
-
-`pnpm run dev:web` 会在一个终端里完成构建、启动，并在源码修改时重建 client bundle；`make help` 列出 Web 与 Desktop 对应的 Make target。完整表格见开发指南的「应用命令」一节。
-
-面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
+请参阅[桌面端说明](apps/desktop/README.zh.md)、[开发指南](docs/development.zh.md)和[架构文档](docs/architecture.zh.md)。编码助手请遵循 [AGENTS.md](AGENTS.md)。
 
 ## 引用
 

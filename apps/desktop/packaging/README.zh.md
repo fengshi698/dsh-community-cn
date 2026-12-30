@@ -14,6 +14,7 @@ description: "在本地或 Windows、macOS 或 Linux 的 GitHub Actions 工作�
 
 - [选择打包方式](#choose-a-build)
 - [发布版本](#release-versions)
+- [社区预览版安装包](#community-preview-installers)
 - [配置与本地构建](#configuration-and-local-builds)
 - [Linux runner 虚拟机运维](#linux-runner-vm)
 - [Windows Actions 打包](#windows-actions)
@@ -70,6 +71,17 @@ pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.202609
 production 发布使用产品版本本身，不传 `--build-version`。上传完成后，可通过产物清单中的 `dshBuildCommit` 和 `dshBuildDirty` 追溯源码及工作区状态。
 
 安装包独立于版本和发布环境内置 `DSH_DESKTOP_UPDATE_CHANNEL`（默认 `stable`，也可选择 `develop` 或 `nightly`）作为包内渠道标记；运行时由[桌面设置](../README.zh.md#local-desktop-settings)选择渠道。未保存渠道时，develop 包默认使用 `develop`，其他包默认使用 `stable`，仅 `nightly` 要求解锁资格，发布工作流也独立于该包内标记选择发布目标渠道。操作人员独立于版本后缀选择目标渠道；三个渠道均接受正式版本和预发布版本。稳定产品可生成 `-test.<date>.<sequence>` 构建，但该版本低于稳定基准，不能升级已安装的更高版本。保持自动降级关闭；稳定修复版需要提升产品版本。CI 版本选择与发布见 [CI 发布](../publishing/ci/README.zh.md#package-and-publish)。
+
+<a id="community-preview-installers"></a>
+
+## 社区预览版安装包
+
+在原生构建主机上运行对应的社区版命令。使用 `--check` 预检工具链。构建本地安装包时，用 `--build-version` 传入已确认的测试构建号。准备目录和未签名产物位于 `apps/desktop/.desktop-build/community/preview/targets/<目标>`。社区预览版打包无需发布预设或签名凭据，包内也没有更新源或强制更新策略。Mac DMG 内的应用使用临时签名。Windows 打包在 NSIS 读取安装资源前定义社区通道，安装和卸载程序使用同一通道的资源目录。
+
+```sh
+pnpm run package:community:win --check
+pnpm run package:community:mac --check
+```
 
 <a id="configuration-and-local-builds"></a>
 
@@ -291,6 +303,8 @@ pnpm run dev:bundle-registry
 ## 运行时文件筛选与安装检查
 
 Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安装外部依赖。[Desktop 文件策略](../scripts/runtime-file-policy.ts)随后在签名和完整性封装前过滤不可变的 `resources/app.asar/dsh/node_modules` 副本。它排除 TypeScript 声明、已识别的 JavaScript/CSS/TypeScript source map、TypeScript 构建缓存、Domino 测试目录及 Yarn 开发元数据、选定的原生编译器输出和其他平台的 node-pty 预构建文件。非 Windows 目标还会排除 `node-pty/third_party/conpty`；Windows 目标保留该目录。它保留运行时 JavaScript、目标平台的原生模块及其 DLL/EXE 辅助文件、WASM、未知资源、许可证和 notices。依赖清单在完整性封装前经过 electron-builder 的元数据清理，确保归档保持已记录的字节。该策略不修改 npm tarball、捆绑的包管理器或用户安装的插件文件。
+
+macOS 暂存清单排除普通、不可执行的 `.DS_Store` 文件。macOS 的两条 dsh 复制规则都排除各层目录中的 `.DS_Store`。ASAR 校验器仍按暂存描述文件核对归档中的完整文件清单。
 
 [Electron 外壳文件清单](../scripts/electron-builder-config.mjs)从单独收集的 `resources/app.asar/node_modules` 依赖中排除已识别的 JavaScript/CSS/TypeScript source map 和 TypeScript 构建缓存。这些排除规则保留运行时代码、原生模块、WASM、数据文件（包括普通 `.map` 资源）、许可证和 notices；[外壳归档测试](../tests/shell-file-selection.spec.ts)检查保留文件的字节和排除项。
 

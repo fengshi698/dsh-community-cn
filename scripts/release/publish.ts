@@ -21,9 +21,10 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { valid, validRange } from 'semver'
+import { COMMUNITY_TOOL_PACKAGE_NAME } from '../community-tool-package.ts'
 import { releaseFamily } from './families.ts'
 import { attempt, attemptEchoed, capture, isEntry } from './process.ts'
-import { packedIdentity, readPublishOrder, type PackedIdentity } from './tarball.ts'
+import { packedManifest, readPublishOrder, type PackedIdentity } from './tarball.ts'
 
 /**
  * Registry codes that answer a write which did not settle, rather than a
@@ -169,6 +170,27 @@ async function publishTarball(
   }
 }
 
+function publicPackedIdentity(tarball: string): PackedIdentity {
+  const manifest = packedManifest(tarball)
+  const { name, version } = manifest
+  if (typeof name !== 'string' || typeof version !== 'string') throw new Error(`${tarball} manifest lacks name/version`)
+  if (name === COMMUNITY_TOOL_PACKAGE_NAME) {
+    throw new Error(`${name} is reserved for community Desktop packaging`)
+  }
+  for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    const declarations = manifest[section]
+    if (declarations === null || typeof declarations !== 'object' || Array.isArray(declarations)) continue
+    for (const [dependency, range] of Object.entries(declarations)) {
+      if (dependency === COMMUNITY_TOOL_PACKAGE_NAME
+        || (typeof range === 'string' && (range === `npm:${COMMUNITY_TOOL_PACKAGE_NAME}`
+          || range.startsWith(`npm:${COMMUNITY_TOOL_PACKAGE_NAME}@`)))) {
+        throw new Error(`${name} declares a community Desktop package in ${section}`)
+      }
+    }
+  }
+  return { name, version }
+}
+
 /**
  * Publish packed artifacts, preserving occupied explicit channels and existing version integrity.
  * DSH publication requires one Windows CUA provider built from the checked-out commit.
@@ -186,7 +208,7 @@ export async function publishRelease(familyId: string, directory: string, distTa
   // release that takes minutes per family.
   const order = readPublishOrder(directory).map((filename) => {
     const tarball = join(directory, filename)
-    return { tarball, ...packedIdentity(tarball) }
+    return { tarball, ...publicPackedIdentity(tarball) }
   })
   const root = resolve(import.meta.dirname, '../..')
   if (family.id === 'dsh') {

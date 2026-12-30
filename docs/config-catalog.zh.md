@@ -5891,6 +5891,147 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-bash-persistent -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-cn-mirror -->
+<a id="deepseek-aidsh-tool-cn-mirror"></a>
+
+## `@deepseek-ai/dsh-tool-cn-mirror`
+
+- `inject`: `tools` · `sandboxPolicy`
+- `source`: [`packages/skill/tool-cn-mirror/src/index.ts`](../packages/skill/tool-cn-mirror/src/index.ts)
+
+```ts config-catalog
+/** Per-Host limits for local managed tools. */
+export interface Config {
+  /** Anonymous HTTPS transfer limits and mirror cooldown. */
+  download: DownloadConfig
+  /** Archive entry count and expanded size limits. */
+  stage: StageConfig
+  /** Per-process timeout, termination grace period, and captured output limit. */
+  run: RunConfig
+  /** Limits for workspace video compression. */
+  video: VideoConfig
+  /** Integrate with the existing shell tools without adding separate model-facing commands. */
+  shellOnly: boolean
+  /** Additional exact public GitHub file pins from trusted Host records. */
+  publicFiles: PublicFileRecord[]
+  /** Additional wheel pins from independent public PyPI records. */
+  publicPythonWheels: LockedFile[]
+  /** Additional npm pins from independent public npm release records. */
+  publicNpmTarballs: NpmFile[]
+  /** Optional release-signed GitHub mirror routes. */
+  publicMirrorManifest: Envelope | null
+}
+
+/** Validated Host download settings and defaults. */
+export interface DownloadConfig {
+  /** Milliseconds allowed to obtain an HTTPS response. */
+  readonly connectTimeoutMs: number
+  /** Maximum milliseconds between response chunks. */
+  readonly idleTimeoutMs: number
+  /** Overall download budget in milliseconds, including retries. */
+  readonly totalTimeoutMs: number
+  /** Milliseconds to retain recent source health observations. */
+  readonly healthWindowMs: number
+  /** Maximum simultaneous initial HTTPS requests. */
+  readonly probeConcurrency: number
+  /** Largest acceptable download in bytes. */
+  readonly maxAssetBytes: number
+}
+
+/** Validated Host limits for archive entries and total expanded bytes. */
+export interface StageConfig {
+  /** Maximum entries accepted in one archive. */
+  readonly maxEntries: number
+  /** Maximum total expanded bytes across the archive. */
+  readonly maxExpandedBytes: number
+}
+
+/** Validated time and output limits for a managed subprocess. */
+export interface RunConfig {
+  /** Wall-clock budget in milliseconds for one subprocess. */
+  readonly timeoutMs: number
+  /** Time in milliseconds between cancellation and forced termination. */
+  readonly graceMs: number
+  /** Maximum bytes kept per output stream. */
+  readonly outputMaxBytes: number
+}
+
+/** Host limits on video targets and encoder bitrate. */
+export interface VideoConfig {
+  /** Largest encoded file size a caller can request, in bytes. */
+  maxTargetBytes: number
+  /** Minimum video bitrate, in bits per second, before a target is considered infeasible. */
+  minVideoBitrate: number
+  /** Maximum bitrate budget for the optional AAC track, in bits per second. */
+  maxAudioBitrate: number
+}
+
+/** Host-owned GitHub file pin from a curated lock or independent official release record. */
+export interface PublicFileRecord {
+  /** Category of the pinned artifact. */
+  kind: typeof githubKinds[number]
+  /** Exact anonymous HTTPS URL at the official GitHub origin. */
+  url: string
+  /** Complete artifact size in bytes. */
+  bytes: number
+  /** Lowercase hexadecimal SHA-256 of the full trusted artifact. */
+  sha256: string
+  /** Exact acceptable HTTP media types in lowercase, without parameters. */
+  contentTypes: string[]
+}
+
+/** Complete file pin from trusted Host records or independent PyPI release metadata. */
+export interface LockedFile {
+  /** PyPI distribution name. */
+  name: string
+  /** Exact version from the official PyPI wheel record. */
+  version: string
+  /** Exact wheel filename, including compatibility tags. */
+  filename: string
+  /** Complete wheel size in bytes from the PyPI file record. */
+  bytes: number
+  /** Lowercase hexadecimal SHA-256 of the complete wheel. */
+  sha256: string
+  /** Official PyPI file route and any equivalent approved mirror routes. */
+  sources: Source[]
+}
+
+/** Public npm tarball metadata recorded by the Host from the official release. */
+export interface NpmFile {
+  /** Unscoped name from the public npm registry. */
+  readonly name: string
+  /** Exact published version. */
+  readonly version: string
+  /** Exact tarball size in bytes. */
+  readonly bytes: number
+  /** SHA-256 of the official tarball for the shared download cache. */
+  readonly sha256: string
+  /** Canonical SHA-512 SRI from official npm release metadata. */
+  readonly integrity: string
+  /** Allow the equivalent public npmmirror route before npm. */
+  readonly mirror?: boolean
+}
+
+/** Signed UTF-8 JSON catalog payload and Ed25519 signature, both encoded as Base64. */
+export interface Envelope {
+  /** Base64-encoded bytes of the UTF-8 JSON record that was signed. */
+  payload: string
+  /** Base64-encoded Ed25519 signature over the decoded payload. */
+  signature: string
+  /** Identifier for a public key bundled with this build. */
+  keyId: string
+}
+
+/** Download URL and exact HTTPS hostnames permitted for redirect hops. */
+export interface Source {
+  /** Exact HTTPS artifact URL. */
+  url: string
+  /** Hostnames the transfer may follow from this URL. */
+  redirects: string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-cn-mirror -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-document -->
 <a id="deepseek-aidsh-tool-document"></a>
 

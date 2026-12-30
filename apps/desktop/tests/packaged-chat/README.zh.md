@@ -2,6 +2,10 @@
 
 [English](README.md) | 中文
 
+已有本地社区版安装包时，使用[社区版验收流程](../../../../docs/community/acceptance.zh.md)。以下流程下载上游 Actions 产物。
+
+社区版对话检查使用随机生成的 UUID 将模拟密钥绑定到 `127.0.0.1` 的一个端口。启动器传入该测试参数，并在一次性配置档的欢迎页中输入密钥。
+
 在 Windows x64、Linux x64 或 macOS arm64 上使用一次性的图形会话用户账户。Windows 测试会运行当前用户的安装程序，可能更新已有安装及其注册表项。应用可能注册协议处理程序，并在文档目录下创建默认工作区。测试完成后可丢弃测试账户或虚拟机。
 
 用 `pnpm install --frozen-lockfile` 安装仓库依赖，用 `pnpm run build:artifacts` 构建工作区包。登录 GitHub CLI，确保账户有权读取仓库的 Actions 构建产物。Linux 需要启用 XDG 文档目录（`xdg-user-dir DOCUMENTS` 应返回与用户主目录不同的路径），并提供图形显示。使用虚拟显示时运行以下命令。

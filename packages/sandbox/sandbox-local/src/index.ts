@@ -331,9 +331,10 @@ export class LocalSandboxProvider extends SandboxProvider {
       })
     }
     const selected = this.selectRunner(policy.mode)
-    const runnerArgv = this.runnerArgv(selected.runner, policy)
+    const { argv: runnerArgv, ...temp } = this.runnerArgv(selected.runner, policy)
     return Promise.resolve<ConfinedArgv>({
       argv: [...runnerArgv, '--', ...argv],
+      ...temp,
       enforcement: selected.enforcement,
       denialSignatures: DENIAL_SIGNATURES[selected.runner],
       runnerFailureRules: RUNNER_FAILURE_RULES[selected.runner],
@@ -364,11 +365,11 @@ export class LocalSandboxProvider extends SandboxProvider {
   }
 
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */
-  private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
+  private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): Pick<ConfinedArgv, 'argv' | 'sessionTempDir'> {
     switch (runner) {
-      case 'bwrap': return bwrapRunnerArgv(policy)
-      case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
-      case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy)]
+      case 'bwrap': return { argv: bwrapRunnerArgv(policy) }
+      case 'landlock': return { argv: [this.landlockLauncher(), ...landlockProfileArgs(policy)] }
+      case 'seatbelt': return { argv: [this.seatbeltExec(), ...seatbeltProfileArgs(policy)] }
       case 'windows-acl': return this.windowsAclRunnerArgv(policy)
       default: return assertNever(runner)
     }
@@ -378,27 +379,25 @@ export class LocalSandboxProvider extends SandboxProvider {
    * Pass both SIDs for managed Windows workspace writes. Without a Session the runner creates its own
    * private temp directory. Additional filesystem grants do not widen process confinement.
    * @param policy - the resolved per-call policy.
-   * @returns the runner invocation.
+   * @returns the runner invocation and the shared private directory for Session workspace writes.
    */
-  private windowsAclRunnerArgv(policy: SandboxPolicy): string[] {
+  private windowsAclRunnerArgv(policy: SandboxPolicy): Pick<ConfinedArgv, 'argv' | 'sessionTempDir'> {
     const sessionId = policy.sessionId
     if (sessionId === undefined || policy.mode === 'read-only') {
-      return [
-        ...this.windowsAclRunnerInvocation(),
-        '--workspace', policy.workspaceRoot,
-        '--temp', tmpdir(),
-        '--mode', policy.mode,
-      ]
+      return { argv: [...this.windowsAclRunnerInvocation(), '--workspace', policy.workspaceRoot, '--temp', tmpdir(), '--mode', policy.mode] }
     }
     const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot)
-    return [
-      ...this.windowsAclRunnerInvocation(),
-      '--workspace', policy.workspaceRoot,
-      '--temp', temp.dir,
-      '--mode', policy.mode,
-      '--write-sid', workspaceWriteSid(policy.workspaceRoot),
-      '--temp-write-sid', temp.writeSid,
-    ]
+    return {
+      sessionTempDir: temp.dir,
+      argv: [
+        ...this.windowsAclRunnerInvocation(),
+        '--workspace', policy.workspaceRoot,
+        '--temp', temp.dir,
+        '--mode', policy.mode,
+        '--write-sid', workspaceWriteSid(policy.workspaceRoot),
+        '--temp-write-sid', temp.writeSid,
+      ],
+    }
   }
 
   /**

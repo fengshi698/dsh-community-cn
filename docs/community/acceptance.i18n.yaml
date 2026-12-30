@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for acceptance.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/community/acceptance.md
+/community-desktop-acceptance:
+  en: 5342a495fada7a8a
+  zh: c8ce13ead5f0d4f7
+/community-desktop-acceptance/summary:
+  en: 1e3b52a7ec101181
+  zh: d2a342373d6324da
+/community-desktop-acceptance/local-package-conversation:
+  en: 8f24f74a498eb26b
+  zh: de210a4616ecff45
+/community-desktop-acceptance/evidence-records:
+  en: 808835ce733dfa20
+  zh: 1fc016fab4d92920
+/community-desktop-acceptance/decision:
+  en: 51aa1e170f794fb4
+  zh: 0a9d9a434635995f

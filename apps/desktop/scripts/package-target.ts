@@ -8,9 +8,10 @@ import {
   desktopBuildRecordFilename,
   resolveDesktopAutoUpdateConfig,
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
-import { desktopArtifactOutput, desktopTargetBuildPaths, type DesktopBuildTarget } from './desktop-build-paths.mjs'
+import { COMMUNITY_TOOL_PACKAGE_DIRECTORY } from '../../../scripts/community-tool-package.ts'
+import { desktopArtifactBasename, desktopArtifactOutput, desktopTargetBuildPaths, unpackedMacApplicationPath, type DesktopBuildTarget } from './desktop-build-paths.mjs'
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
-import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { communityBuildEnv, signedCommunityBuildEnv, loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
@@ -210,6 +211,8 @@ interface DesktopPackageInvocation {
   readonly directory: boolean
   readonly prepareOnly: boolean
   readonly unsigned: boolean
+  readonly community: 'win-x64' | 'mac-arm64' | undefined
+  readonly channel: 'preview' | 'stable' | undefined
   readonly skipNotarization: boolean
   readonly check: boolean
   /** Build identifier to publish under, when this build does not publish the product version. */
@@ -243,6 +246,8 @@ export function parseDesktopPackageInvocation(
       dir: { type: 'boolean', default: false },
       'prepare-only': { type: 'boolean', default: false },
       unsigned: { type: 'boolean', default: false },
+      community: { type: 'boolean', default: false },
+      channel: { type: 'string', multiple: true },
       'skip-notarization': { type: 'boolean', default: false },
       check: { type: 'boolean', default: false },
       'build-version': { type: 'string' },
@@ -254,6 +259,22 @@ export function parseDesktopPackageInvocation(
   if (values['skip-notarization'] && (!name.startsWith('mac-') || values.unsigned || values['prepare-only'])) {
     throw new Error('desktop package: --skip-notarization requires a signed macOS build, without --prepare-only')
   }
+  let community: DesktopPackageInvocation['community']
+  const channel = values.channel?.[0]
+  if (channel !== undefined && (!values.community || values.unsigned || values.channel?.length !== 1
+    || (channel !== 'stable' && channel !== 'preview'))) throw new Error('Expected one signed community --channel preview or stable')
+  if (values.community) {
+    if (name !== 'win-x64' && name !== 'mac-arm64') throw new Error('Community builds require win-x64 or mac-arm64')
+    if (name === 'win-x64' && hostArch !== 'x64') throw new Error('Community Windows builds require an x64 host')
+    if (!values.unsigned) {
+      if (!channel) throw new Error('desktop package: --community requires --unsigned or an explicit --channel')
+      if (values['skip-notarization'] || values['prepare-only'] || values.dir) throw new Error('Signed community builds require complete installers')
+      if ((!values.check && !values['build-version']) || values['build-version'] === AUTOMATIC_BUILD_VERSION) {
+        throw new Error('Specify a reviewed --build-version')
+      }
+    }
+    community = name
+  }
   const requestedBuildVersion = values['build-version']?.trim()
   if (values['build-version'] !== undefined && (requestedBuildVersion === undefined || requestedBuildVersion === '')) {
     throw new Error('desktop package: --build-version requires a value')
@@ -263,6 +284,8 @@ export function parseDesktopPackageInvocation(
     directory: values.dir,
     prepareOnly: values['prepare-only'],
     unsigned: values.unsigned,
+    community,
+    channel,
     skipNotarization: values['skip-notarization'],
     check: values.check,
     requestedBuildVersion,
@@ -357,25 +380,34 @@ async function main(): Promise<void> {
   if (invocation.skipNotarization) {
     process.stdout.write('desktop package: skipping notarization and stapling; internal debugging only, not qualified for distribution or update publishing\n')
   }
-  const environment = (target.platform !== 'win32' && invocation.unsigned)
-    ? localUnsignedPackageEnvironment()
-    : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
+  const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
+  let environment: NodeJS.ProcessEnv
+  if (invocation.community !== undefined) {
+    environment = invocation.channel === undefined ? communityBuildEnv(process.env, invocation.community)
+      : signedCommunityBuildEnv(process.env, invocation.community, invocation.channel,
+        validateDesktopBuildVersion(invocation.requestedBuildVersion ?? productVersion, productVersion))
+  } else if (target.platform !== 'win32' && invocation.unsigned) {
+    environment = localUnsignedPackageEnvironment()
+  } else {
+    environment = loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
       unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
     })
-  const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
+  }
   // Release settings come from the selected configuration files, so the version this run publishes is an
   // argument; the environment variable below only carries it to the child processes that build.
   const buildVersion = await resolveRequestedBuildVersion(invocation, productVersion, environment)
+  const buildLabel = `${target.name}${invocation.community === undefined ? '' : ' community ' + (invocation.channel ?? 'preview')}`
   environment[DESKTOP_BUILD_VERSION_ENV] = buildVersion
   const toolchainEnv = { ...environment, DSH_DESKTOP_TARGET_ARCH: target.arch }
   if (invocation.check) {
     validateDesktopPackageEnvironment(environment, target, invocation)
     await requireDesktopToolchain(target.platform, toolchainEnv)
-    process.stdout.write(`desktop package: ${target.name} would build ${buildVersion}; local configuration and toolchain valid, signing and notarization were not attempted\n`)
+    process.stdout.write(`desktop package: ${buildLabel} would build ${buildVersion}; local configuration and toolchain valid, signing and notarization were not attempted\n`)
     return
   }
-  process.stdout.write(`desktop package: ${target.name} builds ${buildVersion}${buildVersion === productVersion ? '' : ` for product version ${productVersion}`}\n`)
+  process.stdout.write(`desktop package: ${buildLabel} builds ${buildVersion}${buildVersion === productVersion ? '' : ` for product version ${productVersion}`}\n`)
   const packaged = readDesktopBuildCommit(REPOSITORY_ROOT)
+  if (invocation.channel && packaged.dirty) throw new Error('Signed community builds require a clean checkout')
   Object.assign(environment, desktopBuildCommitEnvironment(packaged))
   const secrets = Object.entries(environment).filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID/iu.test(name)).map(([, value]) => value ?? '')
   const run = createPackagingRun(join(APP_ROOT, '.desktop-build', 'packaging-runs'), {
@@ -416,7 +448,7 @@ async function main(): Promise<void> {
   if (success && target.platform === 'darwin' && !invocation.directory && !invocation.prepareOnly) {
     const paths = desktopTargetBuildPaths(target.name, environment)
     const output = desktopArtifactOutput(paths, invocation)
-    const filename = `deepseek-harness-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
+    const filename = `${desktopArtifactBasename(environment, buildVersion, 'mac', target.arch, output.suffix)}.dmg`
     console.log(`DMG: ${join(output.directory, filename)}`)
   }
 }
@@ -449,6 +481,9 @@ export async function packageTarget(
   const artifactsRoot = desktopArtifactOutput(buildPaths, invocation).directory
   const buildEnv = withoutWindowsSigningEnvironment(withoutDesktopUploadCredentials(
     desktopElectronBuilderEnvironment(environment, invocation.unsigned)))
+  if (invocation.channel) {
+    for (const name of Object.keys(buildEnv)) if (name.startsWith('APPLE_')) delete buildEnv[name]
+  }
   const targetEnv: NodeJS.ProcessEnv = {
     ...buildEnv,
     DSH_DESKTOP_MACOS_SKIP_NOTARIZATION: invocation.skipNotarization ? '1' : '0',
@@ -457,6 +492,9 @@ export async function packageTarget(
   }
   const downloadEnv = macOSDownloadEnvironment(targetEnv, mac?.downloadProxy)
   const electronBuilderEnv = desktopElectronBuilderEnvironment(downloadEnv, invocation.unsigned)
+  if (invocation.channel) {
+    for (const [name, value] of Object.entries(environment)) if (name.startsWith('APPLE_')) electronBuilderEnv[name] = value
+  }
   if (target.platform === 'win32') {
     electronBuilderEnv.ELECTRON_BUILDER_COMPRESSION_LEVEL = String(resolveWindowsPackageSettings(environment).compressionLevel)
   }
@@ -493,7 +531,8 @@ export async function packageTarget(
     })
   }
   // Desktop consumes target-specific helpers, not the build host's source helper.
-  await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : ['run', 'build:official'],
+  const signedBuild = invocation.community ? ['run', 'build'] : ['run', 'build:official']
+  await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : signedBuild,
     { ...buildEnv, DSH_SKIP_CUA_HELPER_BUILD: '1' }, REPOSITORY_ROOT)
   if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
   let preparationFailure: { error: unknown } | undefined
@@ -527,11 +566,16 @@ export async function packageTarget(
   }
   const pack = async (): Promise<void> => {
     await executePreparation([
-      ...(invocation.unsigned
+      ...(invocation.unsigned || invocation.community
         ? ['exec', 'tsx', 'apps/desktop/scripts/pack-local-packages.ts']
         : ['run', 'release:pack', '--family', 'dsh']),
       '--out', buildPaths.packedDsh, ...packArguments,
     ], buildEnv, REPOSITORY_ROOT)
+    if (invocation.community !== undefined) {
+      await executePreparation([
+        '--dir', COMMUNITY_TOOL_PACKAGE_DIRECTORY, 'pack', '--pack-destination', buildPaths.packedDsh,
+      ], buildEnv, REPOSITORY_ROOT)
+    }
     await executePreparation([
       '--dir',
       'apps/desktop-host',
@@ -561,7 +605,7 @@ export async function packageTarget(
     await prepareRuntime()
   }
   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime'], electronBuilderEnv)
-  await execute(['run', 'prepare:packages'], targetEnv)
+  await execute(['run', 'prepare:packages', ...(invocation.community === undefined ? [] : ['--community'])], targetEnv)
   await execute(['run', 'prepare:dsh', ...(signPrimaryRuntime ? ['--defer-runtime-smoke'] : [])], downloadEnv)
   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime', '--dsh'], electronBuilderEnv)
   if (invocation.prepareOnly) return
@@ -585,13 +629,13 @@ export async function packageTarget(
   } else if (target.platform === 'darwin' && !invocation.unsigned && !invocation.skipNotarization) {
     await execute([...desktopElectronBuilderArguments(target, true), '--config.mac.notarize=false'], electronBuilderEnv)
     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts'], targetEnv)
-    const appPath = join(buildPaths.artifacts, target.arch === 'arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app')
+    const appPath = unpackedMacApplicationPath(buildPaths.artifacts, `mac-${target.arch}`, environment)
     await withMacOSNotarizationProxy(mac?.notarizationProxy,
       () => notarizeMacOS({ appPath, ...resolveMacOSNotarizationEnvironment(environment) }), undefined, undefined, proxyEvent)
   } else {
     if (target.platform === 'darwin' && invocation.skipNotarization && !invocation.directory) {
       await execute(desktopElectronBuilderArguments(target, true), electronBuilderEnv)
-      const appPath = join(artifactsRoot, target.arch === 'arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app')
+      const appPath = unpackedMacApplicationPath(artifactsRoot, `mac-${target.arch}`, environment)
       for (const format of ['dmg', 'zip'] as const) {
         await buildMacArtifact({ format, appPath, output: artifactsRoot })
       }
@@ -602,7 +646,19 @@ export async function packageTarget(
       ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)
   }
   if (!invocation.directory && !invocation.unsigned && !invocation.skipNotarization) {
-    writeReleaseRecord(target, electronBuilderEnv, buildPaths.artifacts)
+    if (invocation.community === undefined) {
+      writeReleaseRecord(target, electronBuilderEnv, buildPaths.artifacts)
+    } else {
+      const { inspectRelease } = await import('../../../scripts/community/release-check.ts')
+      const version = resolveDesktopBuildVersion(environment, packageVersion(join(APP_ROOT, 'package.json'), 'desktop package'))
+      const base = desktopArtifactBasename(environment, version, target.platform === 'darwin' ? 'mac' : 'win', target.arch)
+      for (const extension of target.platform === 'darwin' ? ['dmg', 'zip'] : ['exe']) {
+        const result = await inspectRelease(join(artifactsRoot, base + '.' + extension))
+        if (result.trust !== 'verified' || result.appId !== environment.DSH_DESKTOP_APP_ID || result.version !== version
+          || result.target !== target.platform + '-' + target.arch) throw new Error(result.reason ?? 'Community release verification failed')
+        if (run) recordPackagingEvent(run.directory, { type: 'community-release', extension, ...result })
+      }
+    }
   }
   if (journal) recordPackagingEvent(journal, { type: 'artifacts', directory: artifactsRoot })
 }

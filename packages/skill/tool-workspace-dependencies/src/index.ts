@@ -60,6 +60,22 @@ export interface WorkspaceDependencies {
   readonly pythonDistributions: Readonly<Record<string, string>>
 }
 
+/** Runtime preparation shared by consumers of one Loader row. */
+export interface WorkspaceRuntime {
+  /**
+   * Prepare the configured payload on demand. Concurrent calls share the same attempt.
+   * @returns Absolute bundled runtime paths. A failed attempt can be retried while the row is active.
+   * @throws {WorkspaceDependencyError} If preparation fails or the row has been disposed.
+   */
+  ensure(): Promise<WorkspaceDependencies>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    workspaceRuntime: WorkspaceRuntime
+  }
+}
+
 function invalidPayload(message: string, cause?: unknown): WorkspaceDependencyError {
   return new WorkspaceDependencyError(message, 'WORKSPACE_DEPENDENCY_INVALID_PAYLOAD', cause === undefined ? undefined : { cause })
 }
@@ -306,7 +322,7 @@ export async function installPrimaryRuntime(source: string, root: string): Promi
 }
 
 /**
- * Register the read-only path query; the first invocation prepares (or merely validates) the payload.
+ * Expose one lazy runtime preparation service and register its model-facing path query.
  * @param ctx - Tool registry owner.
  * @param config - Payload location and optional installation directory.
  */
@@ -314,10 +330,33 @@ export function apply(ctx: Context, config: Config): void {
   if (!isAbsolute(config.source) || (config.root !== undefined && !isAbsolute(config.root))) {
     throw new Error('workspace dependencies: source and root must be absolute paths')
   }
-  let preparation: Promise<WorkspaceDependencies> | undefined
+  let preparation: Promise<WorkspaceDependencies> | undefined | null
+  const runtime: WorkspaceRuntime = {
+    ensure: () => {
+      if (preparation === null) {
+        return Promise.reject(new WorkspaceDependencyError(
+          'primary runtime: preparation service is disposed', 'WORKSPACE_DEPENDENCY_PREPARATION_FAILED',
+        ))
+      }
+      preparation ??= (config.root === undefined ? resolvePrimaryRuntime(config.source) : installPrimaryRuntime(config.source, config.root))
+        .catch((error: unknown) => {
+          if (preparation !== null) preparation = undefined
+          if (error instanceof WorkspaceDependencyError) throw error
+          // Preparation runs only filesystem calls and local checks, which reject with Error instances.
+          throw new WorkspaceDependencyError(
+            `primary runtime: preparation failed: ${(error as Error).message}`,
+            'WORKSPACE_DEPENDENCY_PREPARATION_FAILED', { cause: error },
+          )
+        })
+      return preparation
+    },
+  }
+  ctx.provide('workspaceRuntime', runtime)
   ctx.effect(() => async () => {
-    // Tool execution reports preparation failures; disposal only waits for filesystem work to settle.
-    await preparation?.catch(() => undefined)
+    const pending = preparation
+    preparation = null
+    // Callers report preparation failures; disposal only waits for filesystem work to settle.
+    await pending?.catch(() => undefined)
   })
   ctx.tools.register(defineTool({
     name: 'load_workspace_dependencies',
@@ -337,19 +376,7 @@ export function apply(ctx: Context, config: Config): void {
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, undefined, 2) }],
     },
-    execute: () => {
-      preparation ??= (config.root === undefined ? resolvePrimaryRuntime(config.source) : installPrimaryRuntime(config.source, config.root))
-        .catch((error: unknown) => {
-          preparation = undefined
-          if (error instanceof WorkspaceDependencyError) throw error
-          // Preparation runs only filesystem calls and local checks, which reject with Error instances.
-          throw new WorkspaceDependencyError(
-            `primary runtime: preparation failed: ${(error as Error).message}`,
-            'WORKSPACE_DEPENDENCY_PREPARATION_FAILED', { cause: error },
-          )
-        })
-      return preparation
-    },
+    execute: () => runtime.ensure(),
     presentCall: () => ({ card: 'generic', title: 'Load workspace dependencies', kind: 'read' }),
   }))
 }
