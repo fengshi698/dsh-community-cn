@@ -10,7 +10,7 @@
 
 `pnpm run package:community:mac` 和 `pnpm run package:community:win` 分别在 Apple Silicon 和 Windows x64 上构建未签名预览版。签名命令在脚本名后加 `:signed`，须且只能指定一次 `--channel preview` 或 `--channel stable`。公开 API Key 预览版也使用 `preview`。[应用身份](../../apps/desktop/src/community.ts)决定产品名、URL 协议、用户目录及更新缓存。预发布版本不能进入正式通道。
 
-未签名构建采用[本地预览图像](../../apps/desktop/resources/community/local-preview/)，作者名使用预览版产品名。[生成脚本](../../apps/desktop/scripts/render-community-preview.ts)用几何图形绘制应用图标、托盘图标和安装器图像。签名预览版仍须单独核准素材。
+未签名构建采用[本地预览图像](../../apps/desktop/resources/community/local-preview/)，作者名使用预览版产品名。[生成脚本](../../apps/desktop/scripts/render-community-preview.ts)根据社区鲸鱼图形生成应用图标、托盘图标和安装器图像。签名预览版仍须单独核准素材。
 
 Mac 签名构建前，须独立准备由社区 Developer ID 签名、已公证并附有票据的 arm64 版 `DSH Computer Use.app`。打包提供方之前，按对应源码和架构[校验并放置辅助应用](../../scripts/cua-helper/stage.ts)。桌面端保留该应用签名。发行检查核对所选版本的记录和摘要、两个可执行文件的架构、签名身份及票据。未签名本地预览版无需该辅助应用。
 

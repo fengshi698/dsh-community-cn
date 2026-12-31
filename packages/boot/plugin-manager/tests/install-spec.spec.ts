@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { classifyInstallFailure, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin } from '@deepseek-ai/dsh-plugin-manager'
+import { anonymousGithubTarget, dependencySpec, unwrapMirroredGithubSpec } from '../src/install-spec.ts'
 
 describe('parseInstallSpec', () => {
   it('reads registry names with an optional range, scoped or not', () => {
@@ -96,9 +97,25 @@ describe('pinnedGitOrigin', () => {
     }
     // pnpm saves a known host's shortcut for the URL it was given.
     expect(pinnedGitOrigin(`github:o/r#${COMMIT}&path:/p`)).toBe(pinnedGitOrigin(`git+https://github.com/o/r.git#${COMMIT}&path:/p`))
+    expect(pinnedGitOrigin(`git+https://gh-proxy.com/https://github.com/o/r.git#${COMMIT}&path:/p`)).toBe('github.com/o/r#p')
     expect(pinnedGitOrigin(`https://github.com/a/b#${COMMIT}`)).toBe('github.com/a/b#')
     // A port is part of the host, not an scp-like path separator.
     expect(pinnedGitOrigin(`git+ssh://git@host:2222/a/b.git#${COMMIT}`)).toBe('host:2222/a/b#')
+  })
+
+  it('unwraps mirrored GitHub specs for display and filters anonymous HTTPS GitHub targets', () => {
+    const mirrored = `git+https://gh-proxy.com/https://github.com/o/r.git#${COMMIT}&path:/packages/a`
+    expect(unwrapMirroredGithubSpec(mirrored)).toBe(`git+https://github.com/o/r.git#${COMMIT}&path:/packages/a`)
+    expect(dependencySpec('pkg', mirrored, '/profile')).toBe(`git+https://github.com/o/r.git#${COMMIT}&path:/packages/a`)
+    expect(anonymousGithubTarget(parseInstallSpec(`github:o/r#${COMMIT}&path:/p`))).toEqual({
+      kind: 'git', repoUrl: 'https://github.com/o/r.git', fragment: `#${COMMIT}&path:/p`,
+    })
+    expect(anonymousGithubTarget(parseInstallSpec('https://github.com/o/r/releases/download/v1/p-1.0.0.tgz'))).toEqual({
+      kind: 'tarball', tarballUrl: 'https://github.com/o/r/releases/download/v1/p-1.0.0.tgz',
+    })
+    expect(anonymousGithubTarget(parseInstallSpec('git@github.com:o/r.git'))).toBeUndefined()
+    expect(anonymousGithubTarget(parseInstallSpec('git+ssh://git@github.com/o/r.git'))).toBeUndefined()
+    expect(anonymousGithubTarget(parseInstallSpec('https://token@github.com/o/r.git'))).toBeUndefined()
   })
 
   it('reads nothing from a spec that is not Git or names no single full commit and directory', () => {

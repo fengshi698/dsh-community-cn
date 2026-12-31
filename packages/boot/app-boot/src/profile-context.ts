@@ -33,12 +33,39 @@ export interface ProfileContext {
   readonly telemetryModeEnv?: string | undefined
 }
 
+/** Optional anonymous acceleration and managed Git preparation for public GitHub operations. */
+export interface PublicGithubRoute {
+  /**
+   * Ordered anonymous HTTPS URLs to try for a public GitHub resource, including the original URL.
+   * Non-GitHub URLs and URLs carrying credentials return `[url]`.
+   * @param url - Requested HTTPS URL.
+   * @returns Candidate URLs ordered by recent mirror health.
+   */
+  urls(url: string): readonly string[]
+  /**
+   * Record the outcome of one candidate URL returned by {@link urls}.
+   * @param candidate - Candidate URL that completed or failed.
+   * @param ok - Whether the transfer succeeded.
+   * @param elapsedMs - Duration of the attempt in milliseconds.
+   * @param bytes - Transferred byte count, when known.
+   */
+  record(candidate: string, ok: boolean, elapsedMs: number, bytes?: number): void
+  /**
+   * Prepare a verified Git executable when system Git is missing, returning environment variables for child processes.
+   * @param signal - Operation cancellation.
+   * @returns Environment variables (`PATH`, `GIT_EXEC_PATH`, `GIT_SSL_CAINFO`) to merge into Git and package-manager runs.
+   */
+  gitEnvironment(signal: AbortSignal): Promise<Readonly<Record<string, string>>>
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Present only in a profile launched by dsh. */
     profileContext: ProfileContext
     /** Optional profile download cache. An unknown archive stays with the caller's normal downloader. */
     publicArchive?: (url: string, signal: AbortSignal) => Promise<string | undefined>
+    /** Optional public GitHub mirror routing and managed Git environment for Host services. */
+    publicGithub?: PublicGithubRoute
   }
 }
 

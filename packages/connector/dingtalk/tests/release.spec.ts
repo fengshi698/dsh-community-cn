@@ -561,4 +561,31 @@ describe("a profile's own cache directory", () => {
     expect(await entries(owned())).toContain(EARLIER[0])
     expect(managed.installed()).toBe(true)
   })
+
+  it('races HEAD probes and selects a fast domestic mirror ahead of a stalled GitHub release URL when publicGithub is active', async () => {
+    const archive = await pack({ [DWS]: 'domestic-fast' })
+    const stalled: ServerResponse[] = []
+    routes[asset('stalled-github')] = (response) => { stalled.push(response) }
+    routes[asset('fast-domestic')] = serve(archive)
+    onTestFinished(() => { for (const response of stalled) response.destroy() })
+    const recorded: [string, boolean][] = []
+    const managed = new DwsRelease({
+      skillsDir,
+      releaseUrls: [`${base}/stalled-github`, `${base}/fast-domestic`],
+      releaseTimeoutMs: 30_000,
+      publicGithub: () => ({
+        urls: url => [url],
+        record: (candidate, ok) => { recorded.push([candidate, ok]) },
+        gitEnvironment: async () => ({}),
+      }),
+    }, logger(), manifest(archive, Buffer.alloc(0)))
+
+    const started = performance.now()
+    await managed.install(signal())
+    expect(performance.now() - started).toBeLessThan(3_000)
+    expect(managed.installed()).toBe(true)
+    expect(await readFile(join(managed.directory, DWS), 'utf8')).toBe('domestic-fast')
+    expect(warnings()).toEqual([])
+    expect(recorded).toEqual([[`${base}${asset('fast-domestic')}`, true]])
+  })
 })

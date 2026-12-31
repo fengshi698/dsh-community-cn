@@ -25,11 +25,28 @@ declare module '@deepseek-ai/dsh-system-prompt' {
   }
 }
 
+/** Input process specification for a local stdio MCP server before Host runtime or mirror preparation. */
+export interface StdioMcpLaunchInput {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly env: Readonly<Record<string, string>>
+  readonly cwd?: string
+}
+
+/** Resolved executable, arguments, and environment overrides for a local stdio MCP server. */
+export interface StdioMcpLaunch {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly env: Readonly<Record<string, string>>
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     tools: ToolsService
     /** Optional Host resolver after shell authorization. Fresh shells supply their resolved working directory. */
     localShellCommand?: (command: string, exec: ToolExecution, workdir?: string) => Promise<string>
+    /** Optional Host preparation of bundled runtime fallback and public package mirrors for local stdio MCP servers. */
+    stdioMcpLaunch?: (launch: StdioMcpLaunchInput, signal: AbortSignal) => Promise<StdioMcpLaunch>
   }
 }
 

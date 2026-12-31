@@ -9,6 +9,7 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
+import type { PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import { dshCachePath } from '@deepseek-ai/dsh-home-paths'
 import { unzipSync } from 'fflate'
 import { x as extract } from 'tar'
@@ -87,6 +88,8 @@ export interface DwsReleaseOptions {
    * installations may share.
    */
   readonly profile?: { readonly home: string; readonly name: string } | undefined
+  /** Optional Host public GitHub mirror route for candidate expansion and parallel source selection. */
+  readonly publicGithub?: (() => PublicGithubRoute | undefined) | undefined
 }
 
 /** Locates dws and the `dingtalk` skill, and installs from the pinned release whichever is missing. */
@@ -268,14 +271,53 @@ export class DwsRelease {
     }
   }
 
-  private async download(archive: DwsArchive, signal: AbortSignal): Promise<Buffer> {
-    let failure: unknown
+  private async orderCandidates(
+    archive: DwsArchive, route: PublicGithubRoute | undefined, signal: AbortSignal,
+  ): Promise<string[]> {
+    const raw: string[] = []
     for (const base of this.options.releaseUrls) {
       const url = `${base.replace(/\/+$/u, '')}/v${this.release.version}/${archive.name}`
+      if (route !== undefined) raw.push(...route.urls(url))
+      else raw.push(url)
+    }
+    const candidates = [...new Set(raw)]
+    if (route === undefined || candidates.length <= 1) return candidates
+    const ended = new AbortController()
+    const probeMs = Math.min(4_000, this.options.releaseTimeoutMs)
+    const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(probeMs), ended.signal])
+    const winner = Promise.withResolvers<string>()
+    const tasks = candidates.map(async (url) => {
+      const response = await fetch(url, { method: 'HEAD', signal: probeSignal, redirect: 'follow' }).catch(() => undefined)
+      if (response !== undefined) {
+        await response.body?.cancel()
+        if (response.ok) winner.resolve(url)
+      }
+    })
+    const fastest = await Promise.race([winner.promise, Promise.allSettled(tasks).then(() => undefined)])
+    ended.abort()
+    await Promise.allSettled(tasks)
+    signal.throwIfAborted()
+    if (fastest === undefined) return candidates
+    return [fastest, ...candidates.filter(url => url !== fastest)]
+  }
+
+  private async download(archive: DwsArchive, signal: AbortSignal): Promise<Buffer> {
+    const route = this.options.publicGithub?.()
+    const candidates = await this.orderCandidates(archive, route, signal)
+    let failure: unknown
+    for (const [index, url] of candidates.entries()) {
+      const hasFallback = route !== undefined && index < candidates.length - 1
+      const connectMs = hasFallback ? Math.min(12_000, this.options.releaseTimeoutMs) : this.options.releaseTimeoutMs
+      const started = performance.now()
       try {
-        return await this.fetchArchive(url, archive, AbortSignal.any([signal, AbortSignal.timeout(this.options.releaseTimeoutMs)]))
+        const data = await this.fetchArchive(
+          url, archive, AbortSignal.any([signal, AbortSignal.timeout(this.options.releaseTimeoutMs)]), connectMs,
+        )
+        route?.record(url, true, performance.now() - started, archive.bytes)
+        return data
       } catch (error) {
         signal.throwIfAborted()
+        route?.record(url, false, performance.now() - started)
         failure = error
         this.logger.warn(`dingtalk: downloading ${archive.name} from ${new URL(url).origin} failed`, error)
       }
@@ -283,18 +325,34 @@ export class DwsRelease {
     throw new Error(`dingtalk: could not download ${archive.name} of dws ${this.release.version} from any release URL`, { cause: failure })
   }
 
-  private async fetchArchive(url: string, archive: DwsArchive, signal: AbortSignal): Promise<Buffer> {
-    const response = await fetch(url, { signal })
-    // The declared length bounds the body read into memory.
-    if (!response.ok || response.headers.get('content-length') !== String(archive.bytes)) {
-      await response.body?.cancel()
-      throw new Error(`${url} returned HTTP ${String(response.status)} with ${response.headers.get('content-length') ?? 'no'} content length`)
+  private async fetchArchive(url: string, archive: DwsArchive, signal: AbortSignal, connectMs: number): Promise<Buffer> {
+    const controller = new AbortController()
+    const onAbort = () => { controller.abort(signal.reason) }
+    signal.addEventListener('abort', onAbort, { once: true })
+    if (signal.aborted) controller.abort(signal.reason)
+    const connectTimer = connectMs < this.options.releaseTimeoutMs
+      ? setTimeout(() => { controller.abort() }, connectMs)
+      : undefined
+    try {
+      let response: Response
+      try {
+        response = await fetch(url, { signal: controller.signal })
+      } finally {
+        if (connectTimer !== undefined) clearTimeout(connectTimer)
+      }
+      // The declared length bounds the body read into memory.
+      if (!response.ok || response.headers.get('content-length') !== String(archive.bytes)) {
+        await response.body?.cancel()
+        throw new Error(`${url} returned HTTP ${String(response.status)} with ${response.headers.get('content-length') ?? 'no'} content length`)
+      }
+      const data = Buffer.from(await response.arrayBuffer())
+      if (createHash('sha256').update(data).digest('hex') !== archive.sha256) {
+        throw new Error(`${url} does not match the pinned ${archive.name} of dws ${this.release.version}`)
+      }
+      return data
+    } finally {
+      signal.removeEventListener('abort', onAbort)
     }
-    const data = Buffer.from(await response.arrayBuffer())
-    if (createHash('sha256').update(data).digest('hex') !== archive.sha256) {
-      throw new Error(`${url} does not match the pinned ${archive.name} of dws ${this.release.version}`)
-    }
-    return data
   }
 }
 

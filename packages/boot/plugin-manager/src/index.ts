@@ -27,12 +27,14 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
 import type {} from '@deepseek-ai/dsh-hmr'
-import type { ProfileContext, ProfileManifest, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
+import type { ProfileContext, ProfileManifest, PublicGithubRoute, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
-import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec } from './install-spec.ts'
+import {
+  anonymousGithubTarget, dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec,
+} from './install-spec.ts'
 import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from './registry.ts'
 import { flatten, writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
@@ -269,8 +271,15 @@ function specPackageName(spec: string, dependencies: Readonly<Record<string, str
   const parsed = parsedForRegistry(spec)
   if (parsed.kind === 'registry') return parsed.name
   if (parsed.kind === 'path') return packageName(parsed.path)
-  const alternative = parsed.kind === 'tarball' && parsed.path !== undefined ? `file:${parsed.path}` : sshGitSpec(parsed)
-  const specs = alternative === undefined ? [spec] : [spec, alternative]
+  const specs = [spec]
+  if (parsed.kind === 'tarball' && parsed.path !== undefined) {
+    specs.push(`file:${parsed.path}`)
+  } else {
+    const ssh = sshGitSpec(parsed)
+    if (ssh !== undefined) specs.push(ssh)
+    const github = anonymousGithubTarget(parsed)
+    if (github?.kind === 'git') specs.push(`git+${github.repoUrl}${github.fragment}`)
+  }
   return Object.entries(dependencies).find(([dependency, saved]) => specs.includes(dependencySpec(dependency, saved, profileDir)))?.[0]
 }
 
@@ -897,6 +906,71 @@ export class PluginManager extends TypertRemoteService {
     return { spec, registry: this.registryFor(name, options?.registry), saveExact: false }
   }
 
+  private async gitOperationEnv(signal: AbortSignal, publicGithub: PublicGithubRoute | undefined): Promise<{
+    readonly merged?: Readonly<Record<string, string>>
+    readonly extra?: Readonly<Record<string, string>>
+  }> {
+    const base = this.profile.packageManager?.env
+    if (publicGithub === undefined) return base === undefined ? {} : { merged: base }
+    const extra = await publicGithub.gitEnvironment(signal)
+    if (Object.keys(extra).length === 0) return base === undefined ? {} : { merged: base }
+    return { merged: { ...base, ...extra }, extra }
+  }
+
+  /**
+   * Probe candidate GitHub repository URLs in order, recording mirror health and selecting the reachable remote.
+   */
+  private async probeGithubCandidates(
+    parsed: ParsedInstallSpec, signal: AbortSignal, env: Readonly<Record<string, string>> | undefined,
+    publicGithub: PublicGithubRoute | undefined,
+  ): Promise<{ failure?: GithubConnectionFailure; mirroredSpec?: string; mirrorCandidate?: string; shallowHost?: string }> {
+    const target = publicGithub === undefined ? undefined : anonymousGithubTarget(parsed)
+    if (publicGithub === undefined || target === undefined || target.kind !== 'git') {
+      const check = checkGithubConnection(parsed, this.profile.dir, {
+        timeoutMs: this.githubConnectionTimeoutMs, outputBytes: this.outputBytes, signal, ...env === undefined ? {} : { env },
+      })
+      this.packageOperations.add(check)
+      try {
+        const failure = await check
+        return failure === undefined ? {} : { failure }
+      } finally {
+        this.packageOperations.delete(check)
+      }
+    }
+    const candidates = publicGithub.urls(target.repoUrl)
+    let lastFailure: GithubConnectionFailure | undefined
+    for (const candidate of candidates) {
+      const started = performance.now()
+      const candidateHost = new URL(candidate).host
+      const check = checkGitConnection({ kind: 'git', spec: candidate, host: candidateHost }, this.profile.dir, {
+        timeoutMs: this.githubConnectionTimeoutMs, outputBytes: this.outputBytes, signal, ...env === undefined ? {} : { env },
+      })
+      this.packageOperations.add(check)
+      let failure: GithubConnectionFailure | undefined
+      try { failure = await check } finally { this.packageOperations.delete(check) }
+      const elapsed = performance.now() - started
+      if (failure === undefined) {
+        publicGithub.record(candidate, true, elapsed)
+        if (candidate !== target.repoUrl) {
+          return {
+            mirroredSpec: `git+${candidate}${target.fragment}`,
+            mirrorCandidate: candidate,
+            shallowHost: new URL(candidate).hostname,
+          }
+        }
+        return {}
+      }
+      if (failure.kind === 'network' || failure.kind === 'timeout') {
+        publicGithub.record(candidate, false, elapsed)
+        lastFailure = failure
+        continue
+      }
+      // Authentication challenges or 404 on an anonymous mirror leave direct Git credentials to pnpm.
+      return {}
+    }
+    return lastFailure === undefined ? {} : { failure: lastFailure }
+  }
+
   /**
    * Check that the network reaches the repository of a Git update's target. Only a network failure or a timeout
    * counts: a check Git cannot run, or one the repository refuses without credentials, leaves the answer to pnpm.
@@ -907,13 +981,19 @@ export class PluginManager extends TypertRemoteService {
     const parsed = parseInstallSpec(spec)
     /* v8 ignore next -- planGitUpdate accepts only a pinned Git spec */
     if (parsed.kind !== 'git') return undefined
-    const env = this.profile.packageManager?.env === undefined ? {} : { env: this.profile.packageManager.env }
-    const check = checkGitConnection(parsed, this.profile.dir, {
-      timeoutMs: this.githubConnectionTimeoutMs, outputBytes: this.outputBytes, signal: this.abort.signal, ...env,
-    })
-    this.packageOperations.add(check)
+    const publicGithub = this.ownerContext.get('publicGithub')
+    const gitEnv = await this.gitOperationEnv(this.abort.signal, publicGithub)
     let failure: GithubConnectionFailure | undefined
-    try { failure = await check } finally { this.packageOperations.delete(check) }
+    if (publicGithub !== undefined && anonymousGithubTarget(parsed)?.kind === 'git') {
+      failure = (await this.probeGithubCandidates(parsed, this.abort.signal, gitEnv.merged, publicGithub)).failure
+    } else {
+      const check = checkGitConnection(parsed, this.profile.dir, {
+        timeoutMs: this.githubConnectionTimeoutMs, outputBytes: this.outputBytes, signal: this.abort.signal,
+        ...gitEnv.merged === undefined ? {} : { env: gitEnv.merged },
+      })
+      this.packageOperations.add(check)
+      try { failure = await check } finally { this.packageOperations.delete(check) }
+    }
     this.abort.signal.throwIfAborted()
     if (failure?.kind !== 'network' && failure?.kind !== 'timeout') return undefined
     // The answer keeps a plain PackageResult; the check's command line stays out of the wire fields.
@@ -1073,14 +1153,10 @@ export class PluginManager extends TypertRemoteService {
         result.registries = []
         const parsed = parsedForRegistry(spec)
         const signal = AbortSignal.any([this.abort.signal, control.abort.signal])
-        const env = this.profile.packageManager?.env === undefined ? {} : { env: this.profile.packageManager.env }
-        const connection = checkGithubConnection(parsed, this.profile.dir, {
-          timeoutMs: this.githubConnectionTimeoutMs, outputBytes: this.outputBytes, signal, ...env,
-        })
-        this.packageOperations.add(connection)
-        let connectionFailure: GithubConnectionFailure | undefined
-        try { connectionFailure = await connection }
-        finally { this.packageOperations.delete(connection) }
+        const publicGithub = this.ownerContext.get('publicGithub')
+        const gitEnv = parsed.kind === 'git' ? await this.gitOperationEnv(signal, publicGithub) : {}
+        const probed = await this.probeGithubCandidates(parsed, signal, gitEnv.merged, publicGithub)
+        const connectionFailure = probed.failure
         if (stopped()) throw new InstallCancelledError()
         if (connectionFailure?.kind === 'network' || connectionFailure?.kind === 'timeout') {
           // The answer keeps a plain PackageResult; the check's command line is only streamed as the run below.
@@ -1097,12 +1173,30 @@ export class PluginManager extends TypertRemoteService {
           }
           throw new Error(connectionFailure.output)
         }
-        const transport = chooseGitTransport(parsed, this.profile.dir, { timeoutMs: this.gitTransportTimeoutMs, signal, ...env })
+        const transport = chooseGitTransport(parsed, this.profile.dir, {
+          timeoutMs: this.gitTransportTimeoutMs, signal, ...gitEnv.merged === undefined ? {} : { env: gitEnv.merged },
+        })
         this.packageOperations.add(transport)
-        let installSpec: string
-        try { installSpec = await transport }
+        let directSpec: string
+        try { directSpec = await transport }
         finally { this.packageOperations.delete(transport) }
         if (stopped()) throw new InstallCancelledError()
+        let activeSpec = directSpec
+        let mirrorCandidate = probed.mirrorCandidate
+        let shallowArgs: readonly string[] = []
+        if (probed.mirroredSpec !== undefined && probed.shallowHost !== undefined) {
+          activeSpec = probed.mirroredSpec
+          shallowArgs = [`--config.git-shallow-hosts=${probed.shallowHost}`]
+        } else if (publicGithub !== undefined) {
+          const tarballTarget = anonymousGithubTarget(parsed)
+          if (tarballTarget?.kind === 'tarball') {
+            const first = publicGithub.urls(tarballTarget.tarballUrl)[0]
+            if (first !== undefined && first !== tarballTarget.tarballUrl) {
+              activeSpec = first
+              mirrorCandidate = first
+            }
+          }
+        }
         // The last run is the result's; the registries asked stay listed whatever the outcome.
         const plan = registryPlan(options?.registry, await this.registries())
         let run: PackageResult | undefined
@@ -1114,10 +1208,28 @@ export class PluginManager extends TypertRemoteService {
           result.registries.push(registry)
           used = registry
           announce('installing', { registry, index: index + 1, total: plan.length })
+          const startedRun = performance.now()
           run = await this.runPnpm(
-            ['add', installSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)],
-            control.abort.signal, requestId, options?.expected,
+            ['add', activeSpec, ...shallowArgs, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)],
+            control.abort.signal, requestId, options?.expected, gitEnv.extra,
           )
+          if (mirrorCandidate !== undefined && (run.exitCode !== 0 || run.timedOut === true)) {
+            const mirrorFailure = run.kind === undefined ? 'other' : attributeFailure(run.kind, run.output, parsedForRegistry(activeSpec))
+            if (mirrorFailure === 'spec-host' && !stopped()) {
+              publicGithub?.record(mirrorCandidate, false, performance.now() - startedRun)
+              mirrorCandidate = undefined
+              activeSpec = directSpec
+              shallowArgs = []
+              await this.restoreFiles(files)
+              if (stopped()) throw new InstallCancelledError()
+              run = await this.runPnpm(
+                ['add', activeSpec, ...options?.saveExact === true ? ['--save-exact'] : [], ...registryArguments(registry)],
+                control.abort.signal, requestId, options?.expected, gitEnv.extra,
+              )
+            }
+          } else if (mirrorCandidate !== undefined && run.exitCode === 0 && run.timedOut !== true) {
+            publicGithub?.record(mirrorCandidate, true, performance.now() - startedRun)
+          }
           result.packageResult = run
           if (stopped()) throw new InstallCancelledError()
           // A compatibility refusal is the package's own answer, so no other registry is asked.
@@ -1132,7 +1244,7 @@ export class PluginManager extends TypertRemoteService {
           delete result.failedAt
           // A run this manager terminated got no answer from the registry at all, so no registry explains it.
           if (run.timedOut === true) break
-          const failedAt = attributeFailure(run.kind, run.output, parsedForRegistry(installSpec))
+          const failedAt = attributeFailure(run.kind, run.output, parsedForRegistry(activeSpec))
           if (failedAt !== 'other') result.failedAt = failedAt
           if (failedAt !== 'registry' || index === plan.length - 1) break
         }
@@ -1293,13 +1405,17 @@ export class PluginManager extends TypertRemoteService {
   /** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
   private async runPnpm(
     args: readonly string[], signal?: AbortSignal, requestId?: PluginInstallRequestId, expected?: InstallBundleOptions['expected'],
+    extraEnv?: Readonly<Record<string, string>>,
   ): Promise<PackageResult> {
     const jobId = randomUUID()
     const argv = ['pnpm', ...args]
     const cwd = this.profile.dir
     const identity = requestId === undefined ? {} : { requestId }
+    const launcher = this.profile.packageManager ?? { command: this.pnpmCommand }
+    const launcherEnv = this.profile.packageManager?.env
+    const mergedEnv = launcherEnv !== undefined || extraEnv !== undefined ? { ...launcherEnv, ...extraEnv } : undefined
     const task = runProfilePnpm({ ...this.profile, profile: this.profile.name }, args, {
-      execution: 'service', ...this.profile.packageManager ?? { command: this.pnpmCommand },
+      execution: 'service', ...launcher, ...mergedEnv === undefined ? {} : { env: mergedEnv },
       signal: signal === undefined ? this.abort.signal : AbortSignal.any([this.abort.signal, signal]),
       outputBytes: this.outputBytes, activateNewBundles: false, idleTimeoutMs: this.idleTimeoutMs,
       lookupTimeoutMs: this.inspectTimeoutMs, ...expected === undefined ? {} : { expected },

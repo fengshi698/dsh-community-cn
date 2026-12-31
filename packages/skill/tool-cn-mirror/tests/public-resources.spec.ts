@@ -46,7 +46,7 @@ it('uses the two pinned archive URL forms and never asks a third party to identi
 
 it('matches a raw path to a regular Git object before contacting a mirror', async () => {
   const { get, file, resources } = fixture()
-  get.mockResolvedValue(Response.json({ truncated: false, tree: [
+  get.mockImplementation(async () => Response.json({ truncated: false, tree: [
     { path: 'readme.md', type: 'blob', mode: '100644', sha: 'a'.repeat(40), size: 12 },
   ] }))
   expect(await resources.route('curl -fsSL "' + raw + '" -o file', 'bash', signal))
@@ -81,4 +81,32 @@ it('never forwards private, authenticated, scripted or unverified destinations',
   get.mockResolvedValueOnce(new Response(null, { status: 404 }))
   expect(await resources.route('curl ' + raw, 'bash', signal)).toBe('curl ' + raw)
   expect(file).not.toHaveBeenCalled()
+})
+
+it('accelerates plain wget and PowerShell Invoke-WebRequest downloads with verified local files', async () => {
+  const { get, resources } = fixture()
+  get.mockImplementation(async () => Response.json({ truncated: false, tree: [
+    { path: 'readme.md', type: 'blob', mode: '100644', sha: 'a'.repeat(40), size: 12 },
+  ] }))
+
+  expect(await resources.route('wget -q -O downloads/out.md ' + raw, 'bash', signal))
+    .toBe(`cp '${cached}' 'downloads/out.md'`)
+  expect(await resources.route('wget -O - ' + raw, 'bash', signal))
+    .toBe(`cat '${cached}'`)
+  expect(await resources.route('wget ' + raw, 'bash', signal))
+    .toBe(`cp '${cached}' 'readme.md'`)
+
+  expect(await resources.route('Invoke-WebRequest -Uri ' + raw + ' -OutFile downloads/out.md', 'pwsh', signal))
+    .toBe(`Copy-Item -LiteralPath '${cached}' -Destination 'downloads/out.md' -Force`)
+  expect(await resources.route('iwr -UseBasicParsing ' + raw + ' -o out.md', 'pwsh', signal))
+    .toBe(`Copy-Item -LiteralPath '${cached}' -Destination 'out.md' -Force`)
+
+  for (const unsafe of [
+    'wget -O ../out.md ' + raw,
+    'wget --header="Authorization: token x" ' + raw,
+    'Invoke-WebRequest ' + raw,
+    'Invoke-WebRequest -Uri ' + raw + ' -OutFile ../out.md',
+  ]) {
+    expect(await resources.route(unsafe, unsafe.startsWith('wget') ? 'bash' : 'pwsh', signal)).toBe(unsafe)
+  }
 })

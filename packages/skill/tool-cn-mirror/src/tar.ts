@@ -26,9 +26,10 @@ export async function extractTar(
   asset: Asset, archive: string, dir: string, files: Readonly<Record<string, ExecutablePin>>, limits: StageConfig, signal: AbortSignal,
 ): Promise<void> {
   // The upstream HTTPS helper is a symlink. Copy its pinned regular target under the HTTPS name instead.
+  const ffprobeName = asset.target === 'win32-x64' ? 'ffprobe.exe' : 'ffprobe'
   const selected = asset.id === 'git'
     ? new Map([['./bin/git', 'bin/git'], ['./libexec/git-core/git-remote-http', 'bin/git-remote-https']])
-    : new Map([[asset.entry, asset.target === 'win32-x64' ? 'ffprobe.exe' : 'ffprobe']])
+    : new Map([[asset.entry, ffprobeName]])
   const parser = new Parser({ strict: true, maxMetaEntrySize: 64 * 1024, maxDecompressionRatio: 512 })
   const controller = new AbortController()
   const active = AbortSignal.any([signal, controller.signal])

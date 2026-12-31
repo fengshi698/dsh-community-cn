@@ -17,6 +17,7 @@ import { McpGeneration } from './generation.ts'
 import { oauthFailure } from './diagnostic.ts'
 import type { McpAuthorizationRequired } from './diagnostic.ts'
 import { McpOAuthCredentials } from './oauth-credentials.ts'
+import { prepareStdioConfig } from './stdio-launch.ts'
 import type { Config } from './index.ts'
 
 /** Options for one {@link probeServer} call. */
@@ -80,6 +81,9 @@ export async function probeServer(ctx: Context, config: Config, options: McpProb
   }
   try {
     const resolved = await generation.run(signal => binding.resolve(signal), remaining())
+    const launchConfig = resolved.transport === 'stdio'
+      ? await generation.run(signal => prepareStdioConfig(ctx, resolved, signal), remaining())
+      : resolved
     const oauthConfig = resolved.transport === 'streamable-http' ? resolved.oauth : undefined
     const oauth = resolved.transport === 'streamable-http' && oauthConfig !== undefined
       ? await generation.run(async (signal) => {
@@ -88,7 +92,7 @@ export async function probeServer(ctx: Context, config: Config, options: McpProb
         binding.remember(grant.tokens.access_token)
         return credentials.transport(grant, signal, (url, init) => generation.run(() => globalThis.fetch(url, init)))
       }, remaining()) : undefined
-    await generation.connect(resolved, remaining(), oauth?.fetch, oauth === undefined ? undefined : {
+    await generation.connect(launchConfig, remaining(), oauth?.fetch, oauth === undefined ? undefined : {
       ...oauth.authProvider,
       token: async () => binding.remember(await oauth.authProvider.token()),
     })

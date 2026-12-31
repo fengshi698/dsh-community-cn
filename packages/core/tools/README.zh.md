@@ -110,7 +110,7 @@ ctx.tools.register(defineTool({
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-通过授权后，Shell 工具可使用 `ctx.localShellCommand` 解析实际执行的命令。新建 Shell 会传入解析后的工作目录。Session 保留原始工具调用。
+通过授权后，Shell 工具可使用 `ctx.localShellCommand` 解析实际执行的命令，MCP 客户端也可通过 `ctx.stdioMcpLaunch` 准备本地 `stdio` 服务的运行时回退与包镜像环境。新建 Shell 会传入解析后的工作目录。Session 保留原始工具调用。
 
 <details>
 <summary>实现细节——点击展开</summary>

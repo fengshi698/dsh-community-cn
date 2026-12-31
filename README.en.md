@@ -17,13 +17,13 @@ This fork handles that step inside the existing shell call. After the normal per
 | Work with repositories on Windows x64 | Git | Huawei Cloud, npmmirror, Tsinghua TUNA, Nanjing University, Git for Windows |
 | Work with repositories on Apple silicon | Git | Third-party GH-Proxy, then GitHub Releases |
 
-**Public dependencies.** Desktop probes domestic indexes for supported `pip`, `uv pip`, `npm`, `pnpm`, and `npx` commands such as `pip install requests` or `pnpm add xlsx`. The selected index applies to that call alone. Existing registry settings, authentication, and unrecognized packages keep the original command. The package manager handles resolution, installation, and caching.
+**Public dependencies and local MCP servers.** Desktop probes domestic indexes for supported `pip`, `uv` (`uv pip`, `uv add`, `uv sync`, `uv run --with`, `uvx`, `uv python install`), `npm`, `pnpm`, and `npx` commands—including `@scope/*` public packages and binary download mirrors for Playwright, Puppeteer, Electron, and Sharp—applying the selected index to that invocation alone. Local `stdio` MCP servers also fall back to the bundled Node, pnpm, and Python runtime when system binaries are absent and receive verified domestic package mirrors. Existing registry settings, authentication, and unpublished private packages keep the original command. The package manager handles resolution, installation, and caching.
 
-**GitHub downloads.** For supported `curl` calls, Desktop checks release assets against SHA-256, raw files against Git object IDs, and selected source archives against bundled digests. WeCom and Tencent Meeting also reuse the cache for upstream skills. The third-party GH-Proxy service receives only verified public resource URLs.
+**GitHub downloads, DingTalk CLI, and plugins.** Desktop accelerates supported `curl`, `wget`, PowerShell `Invoke-WebRequest`, and anonymous public `git clone` calls, races DingTalk CLI release mirrors, and routes public GitHub operations on the Plugins and Discover pages. Shell file downloads check release assets against SHA-256, raw files against Git object IDs, and selected source archives against bundled digests; public `git clone` calls inject a one-shot credential-free mirror rewrite so `origin` stays on canonical `github.com`; adding public GitHub plugins and browsing GitHub-hosted plugin indexes, icons, and README details automatically try ranked mirror routes and prepare managed Git when needed. The third-party GH-Proxy service receives only anonymous public URLs.
 
 **Unavailable mirrors.** Desktop ranks sources by recent success and throughput. Managed transfers can fall back to other mirrors and the original source. Verified files are reusable. Sources with strong ETags and range support can resume across attempts. The app never replays an install command.
 
-The app leaves global network settings unchanged. It keeps conversations, local files, and API keys out of mirror requests. Git operations such as `clone` and `push`, private repositories, and model requests keep their original connections.
+The app leaves global network settings unchanged. It keeps conversations, local files, and API keys out of mirror requests. Git pushes, SSH remotes, private repositories, and model requests keep their original connections.
 
 ## Developer preview
 

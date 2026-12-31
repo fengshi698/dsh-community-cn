@@ -15,9 +15,11 @@ import { createPublicFileSaver, githubDownloadTool } from './github-download.ts'
 import { installHooks, prepareName } from './hooks.ts'
 import { lockedFileConfig, selectLockedFiles, type LockedFile } from './locked-files.ts'
 import { createNodeInstaller, npmInstallName, npmInstallTool } from './node.ts'
+import { createStdioMcpLauncher } from './mcp.ts'
 import { npmFileConfig, selectNpmFiles } from './npm-lock.ts'
 import { createPythonInstaller, pipInstallTool } from './python.ts'
 import { PackageRouter } from './packages.ts'
+import { createPublicGithubRoute } from './public-github.ts'
 import { PublicResources } from './public-resources.ts'
 import { createToolStore } from './prepare.ts'
 import { installShellResolver } from './shell.ts'
@@ -29,6 +31,7 @@ import { createVideoCompressor, videoConfig, videoName, type VideoConfig } from 
 
 export type { Asset, Catalog, Envelope, Progress, Ready, Source, Target, ToolId } from './types.ts'
 export type { Download, DownloadConfig, Transport } from './transport.ts'
+export { createPublicGithubRoute } from './public-github.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -99,10 +102,19 @@ export function apply(ctx: Context, config: Config): void {
   const sessionRun = bindSessionRun(ctx, config.run, exe => store.isApprovedExecutable(exe), store.launchEnvironment)
   const prepare = (id: ToolId, exec: ToolExecution) => store.prepare({ id, signal: exec.signal, notify: () => undefined }, sessionRun(exec))
   const github = selectPublicCatalog(config.publicFiles, config.publicMirrorManifest ?? undefined)
+  const publicGithub = createPublicGithubRoute(store, signal => sessionRun({ signal }), config.download.healthWindowMs)
+  const packageRouter = new PackageRouter(config.download)
+  ctx.provide('publicGithub', publicGithub)
+  ctx.provide('stdioMcpLaunch', createStdioMcpLauncher(packageRouter, () => ctx.get('workspaceRuntime')))
   if (config.shellOnly) {
     const resources = new PublicResources(transport, github, config.download)
     ctx.provide('publicArchive', (url, signal) => resources.skill(url, signal))
-    installShellResolver(ctx, prepare, { resources, packages: new PackageRouter(config.download) })
+    installShellResolver(ctx, prepare, {
+      resources,
+      packages: packageRouter,
+      publicGithub,
+      connectTimeoutMs: config.download.connectTimeoutMs,
+    })
     return
   }
   const publicWorkspace = (exec: ToolExecution) => {

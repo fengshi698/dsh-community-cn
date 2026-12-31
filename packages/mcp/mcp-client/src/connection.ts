@@ -23,6 +23,7 @@ import { MissingTemplateValue } from './templates.ts'
 import { McpSessionRefused, McpToolRegistrationError, syncTools } from './tools.ts'
 import { McpToolLoader } from './tool-loading.ts'
 import type { McpToolSend, ToolDisposers } from './tools.ts'
+import { prepareStdioConfig } from './stdio-launch.ts'
 import type { Config } from './index.ts'
 
 /** Automatic reconnect policy for one MCP server connection. */
@@ -436,10 +437,13 @@ export function startConnection(
       const next = await record.wire.run(signal => resolveBinding(signal), remaining())
       const resolved = next.config
       bindingValue = { config: resolved, ...next.grant === undefined ? {} : { grantId: next.grant.id } }
+      const launchConfig = resolved.transport === 'stdio'
+        ? await record.wire.run(signal => prepareStdioConfig(ctx, resolved, signal), remaining())
+        : resolved
       const auth = oauth !== undefined && next.grant !== undefined
         ? oauth.transport(next.grant, record.wire.lifetime.signal, (url, init) => record.wire.run(() => globalThis.fetch(url, init)))
         : undefined
-      await record.wire.connect(resolved, remaining(), auth?.fetch, auth === undefined ? undefined : {
+      await record.wire.connect(launchConfig, remaining(), auth?.fetch, auth === undefined ? undefined : {
         ...auth.authProvider,
         token: async () => binding.remember(await auth.authProvider.token()),
       })

@@ -1,12 +1,25 @@
 /** Resolve an approved local shell invocation without adding tool calls or replaying commands. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { toolId } from './catalog.ts'
+import { routePublicGitClone } from './git-clone.ts'
 import type { PackageRouter } from './packages.ts'
 import type { PublicResources } from './public-resources.ts'
 import { invocation } from './resolve.ts'
 import type { Ready, ToolId } from './types.ts'
+
+/** Optional anonymous download, registry, and Git clone routes for local shell invocations. */
+export interface ShellRoutes {
+  readonly resources: PublicResources
+  readonly packages: PackageRouter
+  readonly publicGithub?: PublicGithubRoute
+  readonly connectTimeoutMs?: number
+}
+
+const SHELL_ROUTE_TRIGGER = /^[ \t]*(?:curl|wget|Invoke-WebRequest|iwr|npm|npx|pnpm|pip|py|uv|uvx|playwright|puppeteer|[&'"\/]|[a-z]:)/iu
+const DOWNLOAD_COMMAND = /^[ \t]*(?:curl(?:\.exe)?|wget|Invoke-WebRequest|iwr)[ \t]/iu
 
 /**
  * Bind the Desktop mirror store to the regular Bash and PowerShell execution paths.
@@ -16,7 +29,7 @@ import type { Ready, ToolId } from './types.ts'
  */
 export function installShellResolver(
   ctx: Context, prepare: (id: ToolId, exec: ToolExecution) => Promise<Ready>,
-  routes?: { resources: PublicResources; packages: PackageRouter },
+  routes?: ShellRoutes,
 ): void {
   if (routes) ctx.on('tools/execute', async (exec, next) => {
     if (exec.name !== 'bash' && exec.name !== 'pwsh') return next()
@@ -34,7 +47,7 @@ export function installShellResolver(
     // Never inspect arguments for tool names, parse scripts, or redirect explicit paths.
     const match = /^([ \t]*)(ffmpeg|ffprobe|git)(?:\.exe)?(?=[ \t]|$)/iu.exec(command)
     const id = toolId.safeParse(match?.[2]?.toLowerCase()).data
-    if (!id && (!routes || !/^[ \t]*(?:curl|npm|npx|pnpm|pip|py|uv|[&'"\/]|[a-zA-Z]:)/u.test(command))) return command
+    if (!id && (!routes || !SHELL_ROUTE_TRIGGER.test(command))) return command
     const session = exec.agent.session
     const policy = () => {
       if (ctx.get('workingDirectory')?.host(session)) return
@@ -47,10 +60,20 @@ export function installShellResolver(
     try {
       if (match && id) {
         const ready = await prepare(id, exec)
-        resolved = (match[1] ?? '') + invocation(ready, exec.name) + command.slice(match[0].length)
+        let suffix = command.slice(match[0].length)
+        if (id === 'git' && routes?.publicGithub) {
+          suffix = await routePublicGitClone(
+            suffix, workdir, initial.workspaceRoot, routes.publicGithub, routes.connectTimeoutMs ?? 8_000, exec.signal,
+          )
+        }
+        resolved = (match[1] ?? '') + invocation(ready, exec.name) + suffix
       } else if (routes) {
-        if (/^[ \t]*curl(?:\.exe)?[ \t]/u.test(command)) resolved = await routes.resources.route(command, exec.name, exec.signal)
-        else if (workdir) resolved = await routes.packages.route(command, workdir, initial.workspaceRoot, exec.signal, exec.token, ctx.get('workspaceRuntime'))
+        if (DOWNLOAD_COMMAND.test(command)) resolved = await routes.resources.route(command, exec.name, exec.signal)
+        else if (workdir) {
+          resolved = await routes.packages.route(
+            command, workdir, initial.workspaceRoot, exec.signal, exec.token, ctx.get('workspaceRuntime'), exec.name,
+          )
+        }
       }
     } catch (cause) {
       exec.signal.throwIfAborted()

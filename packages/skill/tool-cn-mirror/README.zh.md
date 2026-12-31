@@ -64,9 +64,9 @@ Host 查询当前安装时会核验受管文件，无需启动子进程。
 
 只读会话、远程工作区、脚本和用户指定的其他程序路径沿用原有 Shell 行为。新建 Shell 会传入实际工作目录。除直接调用包管理器外，Host 也识别桌面版自带的 Python 和 pnpm 路径。
 
-简单的 `pip install`、`python -m pip install`、`uv pip install`、`npm install`、`pnpm add`、`pnpm install`、`pnpm dlx` 和 `npx` 命令可使用仅对本次生效的镜像。Host 根据[公开包名单](src/packages.ts)和本地简单依赖清单检查所有包名，再用第一个包探测镜像。未知包、凭据、自定义源以及已有 Node 锁文件等不支持的项目沿用原命令。npm 新建的锁文件省略镜像地址。包管理器负责依赖检查、下载和缓存。安装时的网络故障会降低该镜像在后续调用中的优先级。
+简单的 `pip install`、`python -m pip install`、`uv pip install`、`uv add`、`uv sync`、`uv run --with`、`uv tool`、`uvx`、`uv python install`、`npm install`、`pnpm add`、`pnpm install`、`pnpm dlx` 和 `npx` 命令（支持 `@scope/*` 公开包、执行参数以及 Playwright、Puppeteer、Electron、Sharp 二进制镜像）可使用仅对本次生效的已验证国内源；`ctx.stdioMcpLaunch` 复用同一镜像探测逻辑，并在缺少系统程序时为本地 `stdio` MCP 服务回退随包 Node、pnpm 与 Python 运行时。Host 会先检查本地简单依赖清单（`package.json`、`requirements.txt`、`pyproject.toml`），再用第一个包向镜像探测。镜像返回 404 的私有包、凭据、自定义源以及已有 Node 锁文件的项目沿用原命令。npm 新建的锁文件省略镜像地址。包管理器负责依赖检查、下载和缓存。安装时的网络故障会降低该镜像在后续调用中的优先级。
 
-对简单的 `curl` 下载（PowerShell 中为 `curl.exe`），Host 会匹配固定的公开文件，或向 GitHub 匿名查询 Release 附件的 SHA-256 和 Raw 文件的 Git 对象 ID。先尝试 GH-Proxy，再尝试 GitHub。校验成功后仅替换输入地址，由原进程写入输出。未收录的源码包、查询参数、认证选项和自定义 curl 配置沿用原连接。[固定的源码包](src/public-resources.ts)包括企业微信和腾讯会议的 ZIP 与 tar.gz 快照。上游技能服务仍会校验筛选后的文件。
+对简单的 `curl`、`wget` 与 PowerShell `Invoke-WebRequest`（`iwr`）下载，Host 会匹配固定的公开文件，或向 GitHub 匿名查询 Release 附件的 SHA-256 和 Raw 文件的 Git 对象 ID，优先尝试 GH-Proxy 并在校验通过后交付本地验证字节。本地可写工作区内的匿名公开 `git clone https://github.com/<owner>/<repo>` 命令会先探测镜像，再注入单次免凭据的 `url.<mirror>.insteadOf=https://github.com/` 参数，使克隆后的 `.git/config` 仍保留规范 `github.com` 远程地址，私有仓库继续直连。未收录的源码包、查询参数、认证选项和自定义客户端配置沿用原连接。[固定的源码包](src/public-resources.ts)包括企业微信和腾讯会议的 ZIP 与 tar.gz 快照。上游技能服务仍会校验筛选后的文件。桌面端还通过 `ctx.publicGithub` 为插件管理、插件索引发现页及钉钉 CLI 发布包下载提供匿名公开 GitHub 镜像路由和受管 Git 环境，私有仓库、SSH 地址与带凭据请求继续直连。
 
 以下工具仅在单独加载插件并关闭 `shellOnly` 时可用。原生桌面配置不会注册这些额外的工具定义。
 

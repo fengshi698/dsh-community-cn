@@ -122,6 +122,8 @@ CLI 提供 `dsh plugin --profile <profile> version-exemptions`、`allow-version 
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+配置提供 `ctx.publicGithub` 时，匿名 HTTPS GitHub 插件的连通性检查、安装与更新会按镜像健康度尝试候选地址并复用受管 Git 环境；私有仓库、SSH 地址或镜像失败时自动回退直连 GitHub。
+
 <details>
 <summary>实现细节——点击展开</summary>
 

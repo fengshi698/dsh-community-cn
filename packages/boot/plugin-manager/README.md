@@ -122,6 +122,8 @@ Failures: `plugin-manager/unknown-bundle` for a bundle `listBundles()` does not 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+When a profile provides `ctx.publicGithub`, anonymous HTTPS GitHub plugin checks, installs, and updates probe ranked mirror URLs and use the profile’s managed Git environment, falling back to direct GitHub for private repositories, SSH addresses, or mirror failures.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

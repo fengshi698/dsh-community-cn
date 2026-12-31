@@ -95,6 +95,57 @@ export function parseInstallSpec(raw: string): ParsedInstallSpec {
 /** A full SHA-1 commit name, as a fragment parameter of a Git spec. */
 const FULL_COMMIT = /^[0-9a-f]{40}$/i
 
+const MIRRORED_GITHUB_PREFIX = /^((?:git\+)?)(https:\/\/gh-proxy\.com\/)(https:\/\/github\.com\/)/i
+const GITHUB_REPO_SEGMENT = /^[\w.-]+$/u
+
+/**
+ * Strip a known anonymous GitHub mirror prefix so display specs and pinned origins retain canonical GitHub identity.
+ * @param spec - Recorded or requested dependency spec.
+ * @returns Spec with the mirror prefix removed when present.
+ */
+export function unwrapMirroredGithubSpec(spec: string): string {
+  return spec.replace(MIRRORED_GITHUB_PREFIX, '$1$3')
+}
+
+/** Anonymous HTTPS GitHub repository or tarball target eligible for mirror acceleration. */
+export type AnonymousGithubTarget =
+  | { readonly kind: 'git'; readonly repoUrl: string; readonly fragment: string }
+  | { readonly kind: 'tarball'; readonly tarballUrl: string }
+
+/**
+ * Extract an anonymous HTTPS GitHub target from a parsed installation spec.
+ * SSH addresses and URLs carrying credentials or query parameters are excluded so user authentication stays direct.
+ * @param spec - Parsed installation spec.
+ * @returns Canonical HTTPS GitHub repository or tarball address, or undefined when ineligible.
+ */
+export function anonymousGithubTarget(spec: ParsedInstallSpec): AnonymousGithubTarget | undefined {
+  if (spec.kind === 'tarball') {
+    if (spec.path !== undefined) return undefined
+    const parsed = URL.parse(spec.spec)
+    if (!parsed || parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return undefined
+    if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '') return undefined
+    return { kind: 'tarball', tarballUrl: parsed.href }
+  }
+  if (spec.kind !== 'git' || spec.host.toLowerCase() !== 'github.com') return undefined
+  if (/^(?:git@|(?:git\+)?ssh:\/\/)/i.test(spec.spec)) return undefined
+  const hashIndex = spec.spec.indexOf('#')
+  const base = hashIndex === -1 ? spec.spec : spec.spec.slice(0, hashIndex)
+  const fragment = hashIndex === -1 ? '' : spec.spec.slice(hashIndex)
+  let pathname: string
+  if (/^github:/i.test(base)) {
+    pathname = `/${base.slice('github:'.length)}`
+  } else {
+    const parsed = URL.parse(base.replace(/^git\+/i, ''))
+    if (!parsed || parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return undefined
+    if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '') return undefined
+    pathname = parsed.pathname
+  }
+  const clean = pathname.replace(/\/+$/u, '').replace(/\.git$/iu, '')
+  const segments = clean.split('/').filter(Boolean)
+  if (segments.length !== 2 || !segments.every(segment => GITHUB_REPO_SEGMENT.test(segment))) return undefined
+  return { kind: 'git', repoUrl: `https://github.com/${segments[0] as string}/${segments[1] as string}.git`, fragment }
+}
+
 /**
  * Where a Git spec pinned to a full commit installs from: the lower-case host and the repository path, without
  * transport, user, or `.git`, then `#` and the `path:` directory. The origin ignores the form pnpm saves, so the SSH
@@ -107,7 +158,7 @@ const FULL_COMMIT = /^[0-9a-f]{40}$/i
  */
 export function pinnedGitOrigin(spec: string): string | undefined {
   let parsed: ParsedInstallSpec
-  try { parsed = parseInstallSpec(spec) } catch (error) {
+  try { parsed = parseInstallSpec(unwrapMirroredGithubSpec(spec)) } catch (error) {
     /* v8 ignore next -- parseInstallSpec throws nothing but its own refusal */
     if (!(error instanceof InvalidInstallSpecError)) throw error
     return undefined
@@ -145,15 +196,16 @@ export const HTTP_USER_INFO = /^((?:git\+)?https?:\/\/)[^/]*@/i
  * @returns the installable spec.
  */
 export function dependencySpec(name: string, recorded: string, profileDir: string, packageName = name): string {
-  const local = /^(file|link):(.*)$/s.exec(recorded)
+  const unwrapped = unwrapMirroredGithubSpec(recorded)
+  const local = /^(file|link):(.*)$/s.exec(unwrapped)
   let spec: string
   if (local !== null) {
     const path = (local[2] as string).replace(/^~(?=$|[\\/])/, () => homedir())
     spec = `${local[1]}:${resolve(profileDir, path)}`
-  } else if (NON_REGISTRY_VALUE.test(recorded)) {
-    spec = recorded.replace(HTTP_USER_INFO, '$1')
+  } else if (NON_REGISTRY_VALUE.test(unwrapped)) {
+    spec = unwrapped.replace(HTTP_USER_INFO, '$1')
   } else {
-    return `${name}@${recorded}`
+    return `${name}@${unwrapped}`
   }
   return packageName === name ? spec : `${name}@${spec}`
 }

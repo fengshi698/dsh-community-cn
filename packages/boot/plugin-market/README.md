@@ -91,7 +91,7 @@ The `plugin_market` tool lists the configured indexes, pages the plugins of one 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The Host uses the process `fetch` for direct JSON addresses, so the configured outbound proxy applies. It refuses redirects for these addresses. For Git sources, it reads the index from a partial clone kept apart from detail clones. The Git read defaults to refusing HTTPS redirects and does not retry with a different remote. A fresh index read fetches the default branch or the configured branch again and reuses a pinned commit when it is cached.
+The Host uses the process `fetch` for direct JSON addresses, so the configured outbound proxy applies. It refuses redirects for these addresses. For Git sources, it reads the index from a partial clone kept apart from detail clones. The Git read defaults to refusing HTTPS redirects and does not retry with a different remote. A fresh index read fetches the default branch or the configured branch again and reuses a pinned commit when it is cached. When a profile provides `ctx.publicGithub`, anonymous GitHub index, detail, and icon reads try ranked mirror URLs and the managed Git environment before falling back to direct GitHub.
 
 The index is read up to `maxBytes`. A fresh Worker Thread decodes the bytes as strict UTF-8, parses them as JSON, and validates the result. Relative icon references in a direct JSON source resolve against its URL. The buffer moves to the Worker, and the validated index returns to the Host by structured clone. Disposal terminates the self-contained `lib/worker.cjs` Worker. A Worker failure is reported as `plugin-market/fetch-failed`.
 

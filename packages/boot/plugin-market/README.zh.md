@@ -92,7 +92,7 @@ Remote 方法如下：
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-Host 使用进程的 `fetch` 读取直接返回 JSON 的地址，因此配置的出站代理生效。这类地址不接受重定向。对于 Git 源，Host 从与详细介绍分开缓存的部分克隆中读取索引。Git 读取默认拒绝 HTTPS 重定向，且不会换用另一个远端重试。重新读取索引时会再次获取默认分支或指定的分支，已缓存的固定提交则会复用。
+Host 使用进程的 `fetch` 读取直接返回 JSON 的地址，因此配置的出站代理生效。这类地址不接受重定向。对于 Git 源，Host 从与详细介绍分开缓存的部分克隆中读取索引。Git 读取默认拒绝 HTTPS 重定向，且不会换用另一个远端重试。重新读取索引时会再次获取默认分支或指定的分支，已缓存的固定提交则会复用。配置提供 `ctx.publicGithub` 时，匿名 GitHub 索引、详细介绍和插件图标读取会优先尝试健康的镜像地址与受管 Git 环境，失败或遇到私有仓库时回退直连 GitHub。
 
 索引最多读取 `maxBytes`。新的 Worker Thread 按严格 UTF-8 解码文件内容，将其解析为 JSON 并校验结果。直接返回 JSON 的源以其 URL 为基准解析相对图标引用。缓冲区转移给 Worker，校验后的索引通过 structured clone 返回 Host。销毁时终止自包含的 `lib/worker.cjs` Worker。Worker 失败报告为 `plugin-market/fetch-failed`。
 

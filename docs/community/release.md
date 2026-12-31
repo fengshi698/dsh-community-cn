@@ -10,7 +10,7 @@ Public release is **BLOCKED**. The [publisher and feed map](../../apps/desktop/s
 
 `pnpm run package:community:mac` and `pnpm run package:community:win` select unsigned preview builds on Apple Silicon and Windows x64. The signed variants append `:signed` to the command name and require exactly one `--channel preview` or `--channel stable`. Public API Key previews also use `preview`. The [application identity](../../apps/desktop/src/community.ts) selects product name, URL scheme, profile and updater cache. A prerelease version cannot enter stable.
 
-Unsigned builds use [local preview artwork](../../apps/desktop/resources/community/local-preview/) and the preview product name as author. The [renderer](../../apps/desktop/scripts/render-community-preview.ts) generates the application, tray and installer images from geometric shapes. Signed previews require their own approved assets.
+Unsigned builds use [local preview artwork](../../apps/desktop/resources/community/local-preview/) and the preview product name as author. The [renderer](../../apps/desktop/scripts/render-community-preview.ts) generates the application, tray and installer images from the community whale mark. Signed previews require their own approved assets.
 
 Before a signed Mac build, independently provision an arm64 `DSH Computer Use.app` signed with the community Developer ID, notarized and stapled. [Stage the verified helper](../../scripts/cua-helper/stage.ts) for the matching source and architecture before packing the provider. Desktop preserves the helper signature. Inspection checks the selected generation's receipt and digest, both executable architectures, the signing identity and the ticket. The local unsigned preview does not require this helper.
 

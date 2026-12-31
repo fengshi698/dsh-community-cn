@@ -2,6 +2,7 @@
  * Git repository files for plugin detail documents, through GitHub or GitLab single-file APIs with a cached partial
  * clone as the fallback for repositories those APIs cannot serve anonymously.
  */
+import type { PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import {
   DetailFailure, encodePath, fetchBody, README_NAMES, readmeByName, type DetailFiles, type ReadFile, type RemoteFileOptions,
 } from '@deepseek-ai/dsh-plugin-detail'
@@ -26,6 +27,8 @@ export interface RepositoryFileOptions extends RemoteFileOptions {
   readonly gitlabHosts: readonly string[]
   /** The clone cache's reads. */
   readonly cache: Pick<RepositoryCache, 'isPublic' | 'read' | 'readme'>
+  /** Optional anonymous public GitHub route resolver. */
+  readonly publicGithub?: () => PublicGithubRoute | undefined
 }
 
 function apiUrl(api: Exclude<FileApi, undefined>, repository: RepositoryRef, ref: string, path: string): string {
@@ -49,12 +52,39 @@ export function repositoryFiles(repository: RepositoryRef, commit: string | unde
   const ref = commit ?? 'HEAD'
   /** An API read: the bytes, or undefined for an answer that does not distinguish a missing file from a private repository. */
   const fromApi = async (path: string, maxBytes: number, signal: AbortSignal, via: Exclude<FileApi, undefined>) => {
-    const body = await fetchBody(apiUrl(via, repository, ref, path), maxBytes, signal, options)
-    if (body.ok) return body.bytes
-    if (body.status !== 404 && body.status !== 401 && body.status !== 403) {
-      throw new DetailFailure('network', `${repository.url}: ${path} answered HTTP ${String(body.status)}`)
+    const rawUrl = apiUrl(via, repository, ref, path)
+    const route = via === 'github' ? options.publicGithub?.() : undefined
+    const candidates = route === undefined ? [rawUrl] : route.urls(rawUrl)
+    let lastNetworkFailure: DetailFailure | undefined
+    for (const [index, candidate] of candidates.entries()) {
+      const hasFallback = index < candidates.length - 1
+      const timeoutMs = hasFallback ? Math.min(options.timeoutMs, 6000) : options.timeoutMs
+      const started = performance.now()
+      try {
+        const body = await fetchBody(candidate, maxBytes, signal, { timeoutMs, lifetime: options.lifetime })
+        const elapsed = performance.now() - started
+        if (body.ok) {
+          route?.record(candidate, true, elapsed, body.bytes.byteLength)
+          return body.bytes
+        }
+        if (body.status === 404 || body.status === 401 || body.status === 403) return undefined
+        if (hasFallback && (body.status === 429 || body.status >= 500)) {
+          route?.record(candidate, false, elapsed)
+          continue
+        }
+        throw new DetailFailure('network', `${repository.url}: ${path} answered HTTP ${String(body.status)}`)
+      } catch (error) {
+        signal.throwIfAborted()
+        options.lifetime.throwIfAborted()
+        if (hasFallback && error instanceof DetailFailure && error.reason === 'network') {
+          route?.record(candidate, false, performance.now() - started)
+          lastNetworkFailure = error
+          continue
+        }
+        throw error
+      }
     }
-    return undefined
+    throw lastNetworkFailure ?? new DetailFailure('network', `Could not fetch ${rawUrl}`)
   }
   return {
     key: `git:${repository.url}#${ref}`,

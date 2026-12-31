@@ -19,13 +19,13 @@
 | 在 Windows x64 上操作代码仓库 | Git | 华为云、npmmirror、清华 TUNA、南京大学、Git for Windows |
 | 在 Apple 芯片的 Mac 上操作代码仓库 | Git | 优先用第三方 GH-Proxy，失败后尝试 GitHub Releases |
 
-**安装公开依赖时**，桌面端会为支持的 `pip`、`uv pip`、`npm`、`pnpm` 和 `npx` 命令探测国内源，只给本次调用指定可用的源。例如 `pip install requests` 或 `pnpm add xlsx`。已有的源和认证配置优先，无法确认公开的包沿用原命令。包管理器继续负责依赖解析、安装和缓存。
+**安装公开依赖与启动本地 MCP 时**，桌面端会为支持的 `pip`、`uv`（含 `uv pip`、`uv add`、`uv sync`、`uv run --with`、`uvx`、`uv python install`）、`npm`、`pnpm` 和 `npx` 命令探测国内源（支持 `@scope/*` 公开包及 Playwright、Puppeteer、Electron、Sharp 等二进制下载镜像），只给本次调用指定可用的源；配置本地 `stdio` MCP 服务时，缺少系统 Node 或 Python 会自动回退内置运行时并注入可用国内镜像。已有的源和认证配置优先，镜像上不存在的私有包沿用原命令。包管理器继续负责依赖解析、安装和缓存。
 
-**下载 GitHub 文件时**，桌面端可为受支持的 `curl` 请求加速。它会核对 Release 附件的 SHA-256、Raw 文件的 Git 对象 ID 或已收录源码包的摘要。企业微信和腾讯会议插件的上游技能也复用这套下载缓存。第三方 GH-Proxy 只会收到已确认的公开资源地址。
+**下载 GitHub 资源、连接钉钉与浏览插件时**，桌面端可为受支持的 `curl`、`wget`、PowerShell `Invoke-WebRequest`、匿名公开 `git clone`、钉钉 CLI 下载及插件页面的公开 GitHub 访问加速。命令行文件下载会核对 Release 附件的 SHA-256、Raw 文件的 Git 对象 ID 或已收录源码包的摘要；公开 `git clone` 仅对单次命令注入免凭据镜像映射并保留原版 `github.com` 远程地址；钉钉连接器会并发测速选择更快的国内源并校验摘要；在插件页添加公开 GitHub 插件、或在发现页浏览 GitHub 插件索引、图标与详情时，桌面端会自动通过镜像加速并按需准备受管 Git。第三方 GH-Proxy 只会收到匿名公开资源地址。
 
 **镜像不可用时**，桌面端根据近期成功率和传输速度调整顺序，受管下载会尝试其他镜像和官方源。已校验的文件可以复用，支持强 ETag 和范围请求的来源还可跨次续传。安装命令不会自动重跑。
 
-这些优化不更改全局网络配置，也不向镜像发送对话、本地文件或 API Key。`git clone`、`git push`、私有仓库和模型请求保持原有连接方式。
+这些优化不更改全局网络配置，也不向镜像发送对话、本地文件或 API Key。`git push`、SSH 仓库、私有仓库和模型请求保持原有连接方式。
 
 <a id="developer-preview"></a>
 

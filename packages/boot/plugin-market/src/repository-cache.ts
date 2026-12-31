@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promi
 import { join } from 'node:path'
 import { execa } from 'execa'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import type { PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { DetailFailure, readmeName, type FoundFile } from '@deepseek-ai/dsh-plugin-detail'
 
@@ -38,6 +39,8 @@ export interface RepositoryCacheOptions {
   readonly lifetime: AbortSignal
   /** Interval between size checks of a repository while Git fetches into it. */
   readonly sizePollMs: number
+  /** Optional anonymous public GitHub route resolver and managed Git provider. */
+  readonly publicGithub?: () => PublicGithubRoute | undefined
 }
 
 /** Output that names a connection failure or a timeout rather than a refusal by the server. */
@@ -171,19 +174,44 @@ export class RepositoryCache {
 
   private async check(url: string): Promise<boolean> {
     const endpoint = `${url}/info/refs?service=git-upload-pack`
-    let response: Response
-    try {
-      response = await fetch(endpoint, { redirect: 'manual', signal: AbortSignal.any([this.options.lifetime, AbortSignal.timeout(this.options.timeoutMs)]) })
-    } catch (error) {
-      throw new DetailFailure('network', `Could not reach ${endpoint}: ${(error as Error).message}`, { cause: error })
+    const route = this.options.publicGithub?.()
+    const candidates = route === undefined ? [endpoint] : route.urls(endpoint)
+    let lastError: DetailFailure | undefined
+    for (const [index, candidate] of candidates.entries()) {
+      const hasFallback = index < candidates.length - 1
+      const timeoutMs = hasFallback ? Math.min(this.options.timeoutMs, 6000) : this.options.timeoutMs
+      const started = performance.now()
+      let response: Response
+      try {
+        response = await fetch(candidate, {
+          redirect: 'manual',
+          signal: AbortSignal.any([this.options.lifetime, AbortSignal.timeout(timeoutMs)]),
+        })
+      } catch (error) {
+        this.options.lifetime.throwIfAborted()
+        const failure = new DetailFailure('network', `Could not reach ${endpoint}: ${(error as Error).message}`, { cause: error })
+        if (hasFallback) {
+          route?.record(candidate, false, performance.now() - started)
+          lastError = failure
+          continue
+        }
+        throw failure
+      }
+      await response.body?.cancel()
+      const elapsed = performance.now() - started
+      const { status } = response
+      if (hasFallback && (status === 429 || status >= 500)) {
+        route?.record(candidate, false, elapsed)
+        continue
+      }
+      if (!response.ok && status !== 401 && status !== 403 && status !== 404 && (status < 300 || status > 399)) {
+        throw new DetailFailure('network', `${endpoint} answered HTTP ${String(status)}`)
+      }
+      if (response.ok) route?.record(candidate, true, elapsed)
+      this.visibility.set(url, { value: response.ok, expiresAt: Date.now() + this.options.ttlMs })
+      return response.ok
     }
-    await response.body?.cancel()
-    const { status } = response
-    if (!response.ok && status !== 401 && status !== 403 && status !== 404 && (status < 300 || status > 399)) {
-      throw new DetailFailure('network', `${endpoint} answered HTTP ${String(status)}`)
-    }
-    this.visibility.set(url, { value: response.ok, expiresAt: Date.now() + this.options.ttlMs })
-    return response.ok
+    throw lastError ?? new DetailFailure('network', `Could not reach ${endpoint}`)
   }
 
   /**
@@ -337,21 +365,44 @@ export class RepositoryCache {
   private async fetch(repository: CachedRepository, target: string, signal: AbortSignal): Promise<void> {
     const args = ['fetch', '--quiet', '--depth', '1', '--filter=blob:none', '--no-tags', '--', 'origin', target]
     // The remote is the URL this cache wrote or its SSH form; 64 KiB holds any such URL.
-    const remote = (await this.run(repository, ['config', 'remote.origin.url'], signal, 64 * 1024)).toString('utf8').trim()
-    try {
-      await this.watched(repository, remote, args, signal, `${remote}: git fetch`)
-    } catch (error) {
-      if (repository.policy === 'index') throw error
-      const ssh = sshUrlOf(remote)
-      if (ssh === undefined || !(error instanceof DetailFailure) || error.reason !== 'denied') throw error
-      await this.run(repository, ['config', 'remote.origin.url', ssh], signal)
-      await this.watched(repository, ssh, args, signal, `${ssh}: git fetch`).catch((sshError: unknown) => {
-        throw sshError instanceof DetailFailure && sshError.reason !== 'too-large'
-          ? new DetailFailure(sshError.reason === 'network' ? 'network' : 'denied', `${error.message}\n${sshError.message}`, { cause: sshError })
-          : sshError
-      })
+    let currentRemote = (await this.run(repository, ['config', 'remote.origin.url'], signal, 64 * 1024)).toString('utf8').trim()
+    const route = currentRemote.startsWith('ssh://') ? undefined : this.options.publicGithub?.()
+    const candidates = route === undefined ? [currentRemote] : route.urls(repository.url)
+    for (const [index, candidate] of candidates.entries()) {
+      if (candidate !== currentRemote) {
+        await this.run(repository, ['config', 'remote.origin.url', candidate], signal)
+        currentRemote = candidate
+      }
+      const started = performance.now()
+      try {
+        await this.watched(repository, candidate, args, signal, `${candidate}: git fetch`)
+        route?.record(candidate, true, performance.now() - started)
+        await this.evict(repository.dir)
+        return
+      } catch (error) {
+        if (error instanceof DetailFailure && error.reason === 'too-large') throw error
+        const hasFallback = index < candidates.length - 1
+        if (hasFallback && candidate !== repository.url) {
+          if (error instanceof DetailFailure && error.reason === 'network') {
+            route?.record(candidate, false, performance.now() - started)
+          }
+          continue
+        }
+        if (repository.policy === 'index') throw error
+        const ssh = sshUrlOf(currentRemote)
+        if (ssh === undefined || !(error instanceof DetailFailure) || error.reason !== 'denied') throw error
+        await this.run(repository, ['config', 'remote.origin.url', ssh], signal)
+        await this.watched(repository, ssh, args, signal, `${ssh}: git fetch`).catch((sshError: unknown) => {
+          if (sshError instanceof DetailFailure && sshError.reason !== 'too-large') {
+            const reason = sshError.reason === 'network' ? 'network' : 'denied'
+            throw new DetailFailure(reason, `${error.message}\n${sshError.message}`, { cause: sshError })
+          }
+          throw sshError
+        })
+        await this.evict(repository.dir)
+        return
+      }
     }
-    await this.evict(repository.dir)
   }
 
   /**
@@ -445,8 +496,22 @@ export class RepositoryCache {
   private async blob(
     repository: CachedRepository, blob: string, path: string, maxBytes: number, signal: AbortSignal,
   ): Promise<Uint8Array> {
-    // The buffer stops Git once the contents pass `maxBytes`, so an oversized file never enters memory whole.
-    const result = await this.watched(repository, repository.url, ['cat-file', 'blob', blob], signal, `git cat-file ${path}`, maxBytes)
+    const currentRemote = (await this.run(repository, ['config', 'remote.origin.url'], signal, 64 * 1024)).toString('utf8').trim()
+    let result: GitResult
+    const started = performance.now()
+    try {
+      // The buffer stops Git once the contents pass `maxBytes`, so an oversized file never enters memory whole.
+      result = await this.watched(repository, currentRemote, ['cat-file', 'blob', blob], signal, `git cat-file ${path}`, maxBytes)
+    } catch (error) {
+      if (currentRemote !== repository.url && !currentRemote.startsWith('ssh://')
+        && error instanceof DetailFailure && error.reason === 'network') {
+        this.options.publicGithub?.()?.record(currentRemote, false, performance.now() - started)
+        await this.run(repository, ['config', 'remote.origin.url', repository.url], signal)
+        result = await this.watched(repository, repository.url, ['cat-file', 'blob', blob], signal, `git cat-file ${path}`, maxBytes)
+      } else {
+        throw error
+      }
+    }
     if (result.overflowed) throw new FileTooLarge(path, maxBytes)
     // Reading a blob can download it, so the cache total is enforced after every read as after every fetch.
     await this.evict(repository.dir)
@@ -471,7 +536,9 @@ export class RepositoryCache {
     { dir, policy }: GitDirectory, args: readonly string[], signal: AbortSignal, stop?: AbortSignal,
     maxBuffer = this.options.maxRepositoryBytes,
   ): Promise<GitResult> {
-    const env = gitEnv()
+    const route = this.options.publicGithub?.()
+    const extraEnv = route === undefined ? {} : await route.gitEnvironment(signal)
+    const env = { ...gitEnv(), ...extraEnv }
     // The allowlist also applies after Git rewrites the URL and to lazy object downloads.
     if (policy === 'index') env.GIT_ALLOW_PROTOCOL = 'https:ssh'
     const safety = [

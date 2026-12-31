@@ -138,16 +138,41 @@ export class PublicResources {
     }
   }
 
+  private async resolveVerifiedPath(url: string, signal: AbortSignal): Promise<string | undefined> {
+    let item: Resource | undefined = fixed(url, this.catalog)
+    if (!item) {
+      const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.connectTimeoutMs)])
+      item = await discover(url, active).catch((cause: unknown) => {
+        signal.throwIfAborted()
+        if (active.aborted || cause instanceof SyntaxError || cause instanceof TypeError) return undefined
+        throw cause
+      })
+    }
+    return this.download(item, signal)
+  }
+
   /**
-   * Substitute only the URL in a plain curl download. Credentials, config flags, scripts and custom destinations stay direct.
+   * Substitute verified local bytes in a plain curl, wget, or PowerShell Invoke-WebRequest download.
+   * Credentials, config flags, scripts and custom destinations stay direct.
    * @param command - Shell input after approval.
    * @param shell - Local shell type.
    * @param signal - Cancellation of the original invocation.
-   * @returns Original command or one curl invocation reading verified bytes.
+   * @returns Original command or one shell invocation reading verified bytes.
    */
   async route(command: string, shell: string, signal: AbortSignal): Promise<string> {
+    if (/[\r\n;&|<>`$]/u.test(command)) return command
+    if (shell === 'bash' && /^[ \t]*wget[ \t]+/u.test(command)) {
+      return this.routeWget(command, signal)
+    }
+    if (shell === 'pwsh' && /^[ \t]*(?:Invoke-WebRequest|iwr)[ \t]+/iu.test(command)) {
+      return this.routePowerShell(command, signal)
+    }
+    return this.routeCurl(command, shell, signal)
+  }
+
+  private async routeCurl(command: string, shell: string, signal: AbortSignal): Promise<string> {
     const start = /^[ \t]*(curl(?:\.exe)?)[ \t]+/u.exec(command)
-    if (!start || (shell === 'pwsh' && start[1] !== 'curl.exe') || /[\r\n]/u.test(command)) return command
+    if (!start || (shell === 'pwsh' && start[1] !== 'curl.exe')) return command
     const args = command.slice(start[0].length).trim().split(/[ \t]+/u)
     let input: string | undefined
     let remoteName: string | undefined
@@ -182,18 +207,86 @@ export class PublicResources {
       const flags = remoteName === '--remote-name' ? '' : remoteName.slice(1).replace('O', '')
       invocation = command.replace(/([ \t])(?:-[fsSL]*O[fsSL]*|--remote-name)(?=[ \t]|$)/u, '$1-' + flags + 'o ' + name)
     }
-    let item: Resource | undefined = fixed(url, this.catalog)
-    if (!item) {
-      const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.connectTimeoutMs)])
-      item = await discover(url, active).catch((cause: unknown) => {
-        signal.throwIfAborted()
-        if (active.aborted || cause instanceof SyntaxError || cause instanceof TypeError) return undefined
-        throw cause
-      })
-    }
-    const path = await this.download(item, signal)
+    const path = await this.resolveVerifiedPath(url, signal)
     if (!path) return command
     const local = pathToFileURL(path).href.replaceAll("'", '%27')
     return invocation.replace(input, () => "'" + local + "'")
+  }
+
+  private async routeWget(command: string, signal: AbortSignal): Promise<string> {
+    const start = /^([ \t]*)wget[ \t]+/u.exec(command)
+    if (!start) return command
+    const home = homedir()
+    if (process.env.WGETRC || existsSync(join(home, '.wgetrc'))) return command
+    const args = command.slice(start[0].length).trim().split(/[ \t]+/u)
+    let input: string | undefined
+    let dest: string | undefined
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] ?? ''
+      if (/^(?:-[qnvSN]+|--quiet|--no-verbose|--server-response|--timestamping)$/u.test(arg)) continue
+      if (dest === undefined && (arg === '-O' || arg === '--output-document')) {
+        const next = (args[++i] ?? '').replace(/^(['"])([^'"]+)\1$/u, '$2')
+        if (!/^(?:-|[\w./][\w./-]*)$/u.test(next) || next.includes('..')) return command
+        dest = next
+        continue
+      }
+      if (dest === undefined && arg.startsWith('--output-document=')) {
+        const next = arg.slice('--output-document='.length).replace(/^(['"])([^'"]+)\1$/u, '$2')
+        if (!/^(?:-|[\w./][\w./-]*)$/u.test(next) || next.includes('..')) return command
+        dest = next
+        continue
+      }
+      if (input || !/^(?:https:\/\/[^'"\s]+|'https:\/\/[^']+'|"https:\/\/[^"]+")$/u.test(arg)) return command
+      input = arg
+    }
+    if (!input) return command
+    const url = input.replace(/^['"]|['"]$/gu, '')
+    if (dest === undefined) {
+      const base = url.split('/').at(-1)
+      if (!base || !/^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$/u.test(base)) return command
+      dest = base
+    }
+    const path = await this.resolveVerifiedPath(url, signal)
+    if (!path) return command
+    const escapedPath = path.replaceAll("'", "'\\''")
+    const lead = start[1] ?? ''
+    if (dest === '-') return `${lead}cat '${escapedPath}'`
+    const escapedDest = dest.replaceAll("'", "'\\''")
+    return `${lead}cp '${escapedPath}' '${escapedDest}'`
+  }
+
+  private async routePowerShell(command: string, signal: AbortSignal): Promise<string> {
+    const start = /^([ \t]*)(?:Invoke-WebRequest|iwr)[ \t]+/iu.exec(command)
+    if (!start) return command
+    const args = command.slice(start[0].length).trim().split(/[ \t]+/u)
+    let input: string | undefined
+    let dest: string | undefined
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] ?? ''
+      if (/^-UseBasicParsing$/iu.test(arg)) continue
+      if (/^-Uri$/iu.test(arg)) {
+        const next = args[++i] ?? ''
+        if (input || !/^(?:https:\/\/[^'"\s]+|'https:\/\/[^']+'|"https:\/\/[^"]+")$/u.test(next)) return command
+        input = next
+        continue
+      }
+      if (/^-(?:OutFile|o)$/iu.test(arg)) {
+        const next = (args[++i] ?? '').replace(/^(['"])([^'"]+)\1$/u, '$2')
+        if (dest !== undefined || !/^[\w./\\][\w./\\-]*$/u.test(next) || next.includes('..')) return command
+        dest = next
+        continue
+      }
+      if (!arg.startsWith('-') && !input && /^(?:https:\/\/[^'"\s]+|'https:\/\/[^']+'|"https:\/\/[^"]+")$/u.test(arg)) {
+        input = arg
+        continue
+      }
+      return command
+    }
+    if (!input || !dest) return command
+    const url = input.replace(/^['"]|['"]$/gu, '')
+    const path = await this.resolveVerifiedPath(url, signal)
+    if (!path) return command
+    const lead = start[1] ?? ''
+    return `${lead}Copy-Item -LiteralPath '${path.replaceAll("'", "''")}' -Destination '${dest.replaceAll("'", "''")}' -Force`
   }
 }

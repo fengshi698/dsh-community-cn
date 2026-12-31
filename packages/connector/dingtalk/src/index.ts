@@ -68,7 +68,11 @@ export const Config: z<Config> = z.object({
  */
 export function apply(ctx: Context, config: Config): void {
   const { binDir, skillsDir, releaseUrls, releaseTimeoutMs } = config
-  const release = new DwsRelease({ binDir, skillsDir, releaseUrls, releaseTimeoutMs, profile: ctx.get('profileContext') }, ctx.logger)
+  const release = new DwsRelease({
+    binDir, skillsDir, releaseUrls, releaseTimeoutMs,
+    profile: ctx.get('profileContext'),
+    publicGithub: () => ctx.get('publicGithub'),
+  }, ctx.logger)
   const account = ctx.cliAccounts.register<DingtalkAccountState, DingtalkOperationKind, DingtalkPhase, DingtalkCommand, DingtalkTextKey>({
     name,
     packageName: DINGTALK_PACKAGE,

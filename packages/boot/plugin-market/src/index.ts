@@ -1,10 +1,10 @@
 /** Host reader of configured plugin market indexes for the Discover page and the `plugin_market` tool. */
 
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, posix, resolve } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import semver from 'semver'
-import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
+import { evaluatePluginCompatibility, getDshRuntimeVersion, type PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import { marketInstallTarget, type MarketIndex, type MarketPlugin, type MarketVersion } from '@deepseek-ai/dsh-plugin-market-index'
 import { parseGitMarketIndexSource } from '@deepseek-ai/dsh-plugin-market-index/source'
 import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
@@ -13,7 +13,8 @@ import { pinnedGitOrigin } from '@deepseek-ai/dsh-plugin-manager'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  DetailFailure, detailImageResponse, languageChain, NPM_FILE_SOURCES, npmFileSourceOrder, npmFiles,
+  DetailFailure, detailImageResponse, fetchBody, languageChain, NPM_FILE_SOURCES, npmFileSourceOrder, npmFiles,
+  type DetailImage,
 } from '@deepseek-ai/dsh-plugin-detail'
 import type { NpmFileSource } from '@deepseek-ai/dsh-plugin-detail/types'
 import { DetailReader, repositoryOf, type DetailLocation, type RepositoryLocation } from './detail.ts'
@@ -87,6 +88,14 @@ function causeChainOf(error: unknown, depth = 0): string {
 /** The Fetch route serving images beside detail documents. */
 const DETAIL_FILE_PATH = '/api/plugin-market/detail-file'
 
+/** The Fetch route serving accelerated external market icons for configured index entries. */
+const ICON_FILE_PATH = '/api/plugin-market/icon'
+const ICON_ROUTE = 'api/plugin-market/icon'
+const ICON_MEDIA_TYPES = new Map([
+  ['.svg', 'image/svg+xml'], ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'], ['.gif', 'image/gif'], ['.avif', 'image/avif'],
+])
+
 /** Registries whose packages the public npm file CDNs serve. */
 const PUBLIC_REGISTRIES = new Set(['registry.npmjs.org', 'registry.npmmirror.com'])
 
@@ -103,6 +112,11 @@ interface IndexDocument {
 
 interface CachedIndex {
   readonly document: IndexDocument
+  readonly expiresAt: number
+}
+
+interface CachedIcon {
+  readonly image: DetailImage
   readonly expiresAt: number
 }
 
@@ -127,6 +141,7 @@ export default class PluginMarket extends TypertRemoteService {
 
   private readonly lifetime = new AbortController()
   private readonly cache = new Map<string, CachedIndex>()
+  private readonly icons = new Map<string, CachedIcon>()
   private readonly pending = new Map<string, Promise<IndexDocument>>()
   private readonly errors = new Map<string, string>()
   private readonly entryId: string | undefined
@@ -147,16 +162,25 @@ export default class PluginMarket extends TypertRemoteService {
       // The URL forms repositories are read from, and ssh, which `url.<base>.insteadOf` or the retry after a refused http(s) fetch uses.
       timeoutMs: config.detailGitTimeoutMs, ttlMs: config.cacheTtlMs, transports: ['https', 'http', 'ssh'], lifetime,
       // Bounds how far a fetch overshoots `detailRepositoryMaxBytes`; directory walks cost little at this rate.
-      sizePollMs: 200,
+      sizePollMs: 200, publicGithub: () => this.ctx.get('publicGithub'),
     })
     this.details = new DetailReader(
       { maxDocumentBytes: config.detailMaxBytes, maxImageBytes: config.detailImageMaxBytes, ttlMs: config.cacheTtlMs },
       this.detailRepositoryOptions(),
     )
     ctx.inject(['connection'], (scope) => {
-      scope.effect(() => scope.connection.fetch.register({
-        path: DETAIL_FILE_PATH, methods: ['GET'], requestBody: 'buffered', fetch: request => this.serveDetailFile(request),
-      }), `plugin-market: ${DETAIL_FILE_PATH}`)
+      scope.effect(() => {
+        const disposeDetail = scope.connection.fetch.register({
+          path: DETAIL_FILE_PATH, methods: ['GET'], requestBody: 'buffered', fetch: request => this.serveDetailFile(request),
+        })
+        const disposeIcon = scope.connection.fetch.register({
+          path: ICON_FILE_PATH, methods: ['GET'], requestBody: 'buffered', fetch: request => this.serveIconFile(request),
+        })
+        return async () => {
+          await disposeIcon()
+          await disposeDetail()
+        }
+      }, `plugin-market: ${DETAIL_FILE_PATH}`)
     })
     ctx.on('loader/volatile-update', () => {
       const configured = new Set(this.sources().flatMap(source => source.error === undefined ? [source.url] : []))
@@ -165,6 +189,10 @@ export default class PluginMarket extends TypertRemoteService {
           this.cache.delete(url)
           this.errors.delete(url)
         }
+      }
+      for (const key of this.icons.keys()) {
+        const separator = key.indexOf('\0')
+        if (separator !== -1 && !configured.has(key.slice(0, separator))) this.icons.delete(key)
       }
       ctx.emit('plugin-market/changed')
     })
@@ -238,7 +266,7 @@ export default class PluginMarket extends TypertRemoteService {
     const document = await this.document(url, query.refresh === true, query.fetchedAt)
     const matching = await document.search.select(query)
     const page = matching.slice(query.offset, query.offset + query.limit)
-    const listing = await this.annotator(page.map(plugin => plugin.name))
+    const listing = await this.annotator(page.map(plugin => plugin.name), url)
     const next = query.offset + page.length
     const { index } = document
     return {
@@ -264,7 +292,7 @@ export default class PluginMarket extends TypertRemoteService {
    */
   async entry(url: string, name: string): Promise<MarketListingEntry | undefined> {
     const plugin = (await this.document(url, false)).index.plugins.find(candidate => candidate.name === name)
-    return plugin === undefined ? undefined : (await this.annotator([plugin.name]))(plugin)
+    return plugin === undefined ? undefined : (await this.annotator([plugin.name], url))(plugin)
   }
 
   /**
@@ -328,6 +356,7 @@ export default class PluginMarket extends TypertRemoteService {
     return {
       timeoutMs: config.fetchTimeoutMs, lifetime: this.lifetime.signal,
       gitlabHosts: config.detailGitlabHosts.map(host => host.toLowerCase()), cache: this.repositories,
+      publicGithub: () => this.ctx.get('publicGithub'),
     }
   }
 
@@ -362,6 +391,65 @@ export default class PluginMarket extends TypertRemoteService {
     }
   }
 
+  /** Answer `GET ${ICON_FILE_PATH}?url=<index>&name=<plugin>` with an accelerated icon declared by a configured index. */
+  private async serveIconFile(request: Request): Promise<Response> {
+    const params = new URL(request.url).searchParams
+    const url = params.get('url')
+    const name = params.get('name')
+    const cacheControl = `private, max-age=${String(Math.floor(this.config.cacheTtlMs / 1000))}`
+    if (url === null || name === null) return detailImageResponse('invalid', cacheControl)
+    const cacheKey = `${url}\0${name}`
+    const cached = this.icons.get(cacheKey)
+    if (cached !== undefined && cached.expiresAt > Date.now()) return detailImageResponse(cached.image, cacheControl)
+    const document = await this.document(url, false).catch(() => undefined)
+    const iconUrl = document?.index.plugins.find(candidate => candidate.name === name)?.icon
+    if (iconUrl === undefined || iconUrl.startsWith('data:')) return detailImageResponse(undefined, cacheControl)
+    const mediaType = ICON_MEDIA_TYPES.get(posix.extname(new URL(iconUrl).pathname).toLowerCase())
+    if (mediaType === undefined) return detailImageResponse(undefined, cacheControl)
+    const route = this.ctx.get('publicGithub')
+    const candidates = route === undefined ? [iconUrl] : route.urls(iconUrl)
+    try {
+      for (const [index, candidate] of candidates.entries()) {
+        const hasFallback = index < candidates.length - 1
+        const timeoutMs = hasFallback ? Math.min(this.config.fetchTimeoutMs, 6000) : this.config.fetchTimeoutMs
+        const started = performance.now()
+        try {
+          const body = await fetchBody(candidate, this.config.detailImageMaxBytes, this.lifetime.signal, {
+            timeoutMs, lifetime: this.lifetime.signal,
+          })
+          const elapsed = performance.now() - started
+          if (body.ok) {
+            route?.record(candidate, true, elapsed, body.bytes.byteLength)
+            const image: DetailImage = { bytes: body.bytes, mediaType }
+            if (this.icons.size >= 256) {
+              const oldest = this.icons.keys().next().value
+              if (oldest !== undefined) this.icons.delete(oldest)
+            }
+            this.icons.set(cacheKey, { image, expiresAt: Date.now() + this.config.cacheTtlMs })
+            return detailImageResponse(image, cacheControl)
+          }
+          if (body.status === 404) return detailImageResponse(undefined, cacheControl)
+          if (hasFallback) {
+            route?.record(candidate, false, elapsed)
+            continue
+          }
+          return detailImageResponse('network', cacheControl)
+        } catch (error) {
+          this.lifetime.signal.throwIfAborted()
+          if (hasFallback && error instanceof DetailFailure && error.reason === 'network') {
+            route?.record(candidate, false, performance.now() - started)
+            continue
+          }
+          throw error
+        }
+      }
+      return detailImageResponse('network', cacheControl)
+    } catch (error) {
+      if (!(error instanceof DetailFailure)) throw error
+      return detailImageResponse(error.reason, cacheControl)
+    }
+  }
+
   private async document(url: string, refresh: boolean, fetchedAt?: number): Promise<IndexDocument> {
     const source = this.sources().find(candidate => candidate.url === url)
     if (source === undefined) throw new RemoteError('plugin-market/unknown-index', `Not a configured index source: ${url}`, { url })
@@ -374,11 +462,12 @@ export default class PluginMarket extends TypertRemoteService {
   }
 
   /** Annotate the named plugins with the profile's current bundle records and exemptions. */
-  private async annotator(names: readonly string[]): Promise<(plugin: MarketPlugin) => MarketListingEntry> {
+  private async annotator(names: readonly string[], indexUrl: string): Promise<(plugin: MarketPlugin) => MarketListingEntry> {
     const bundles = await this.ctx.pluginManager.listBundles({ names })
     const { exemptions } = this.ctx.pluginManager.listVersionExemptions()
     const runtimeVersion = getDshRuntimeVersion()
-    return plugin => listingOf(plugin, bundles, exemptions, runtimeVersion)
+    const route = this.ctx.get('publicGithub')
+    return plugin => listingOf(plugin, bundles, exemptions, runtimeVersion, indexUrl, route)
   }
 
   /**
@@ -463,17 +552,42 @@ export default class PluginMarket extends TypertRemoteService {
   private async fetchIndexBody(
     url: string, signal: AbortSignal, failed: (reason: string, cause?: unknown) => RemoteError,
   ): Promise<Uint8Array> {
-    let response: Response
-    try {
-      response = await fetch(url, { signal, redirect: 'error', headers: { accept: 'application/json' } })
-    } catch (error) {
-      throw failed(causeChainOf(error), error)
+    const route = this.ctx.get('publicGithub')
+    const candidates = route === undefined ? [url] : route.urls(url)
+    let lastFailure: RemoteError | undefined
+    for (const [index, candidate] of candidates.entries()) {
+      const hasFallback = index < candidates.length - 1
+      const attemptSignal = hasFallback
+        ? AbortSignal.any([signal, AbortSignal.timeout(Math.min(this.config.fetchTimeoutMs, 6000))])
+        : signal
+      const started = performance.now()
+      let response: Response
+      try {
+        response = await fetch(candidate, { signal: attemptSignal, redirect: 'error', headers: { accept: 'application/json' } })
+      } catch (error) {
+        if (signal.aborted) throw failed(causeChainOf(error), error)
+        if (hasFallback) {
+          route?.record(candidate, false, performance.now() - started)
+          lastFailure = failed(causeChainOf(error), error)
+          continue
+        }
+        throw failed(causeChainOf(error), error)
+      }
+      if (!response.ok) {
+        await response.body?.cancel()
+        const elapsed = performance.now() - started
+        if (hasFallback && (response.status === 429 || response.status >= 500 || response.status === 403)) {
+          route?.record(candidate, false, elapsed)
+          lastFailure = failed(`HTTP ${String(response.status)}`)
+          continue
+        }
+        throw failed(`HTTP ${String(response.status)}`)
+      }
+      const body = await this.readBody(response, failed)
+      route?.record(candidate, true, performance.now() - started, body.byteLength)
+      return body
     }
-    if (!response.ok) {
-      await response.body?.cancel()
-      throw failed(`HTTP ${String(response.status)}`)
-    }
-    return await this.readBody(response, failed)
+    throw lastFailure ?? failed('no candidate answered')
   }
 
   /** Read the whole body, refusing it as soon as it exceeds `maxBytes`. */
@@ -507,7 +621,8 @@ export default class PluginMarket extends TypertRemoteService {
 }
 
 function listingOf(
-  plugin: MarketPlugin, bundles: readonly BundleInfo[], exemptions: Readonly<Record<string, readonly string[]>>, runtimeVersion: string,
+  plugin: MarketPlugin, bundles: readonly BundleInfo[], exemptions: Readonly<Record<string, readonly string[]>>,
+  runtimeVersion: string, indexUrl: string, route: PublicGithubRoute | undefined,
 ): MarketListingEntry {
   const bundle = bundles.find(candidate => candidate.name === plugin.name)
   // A Git copy updates only to another commit of the repository directory it came from.
@@ -524,8 +639,14 @@ function listingOf(
   const defaultVersion = compatible.find(version => !stable || semver.prerelease(version.version) === null)?.version
   /* v8 ignore next -- parseMarketIndex guarantees a non-empty version list */
   const measured = defaultVersion ?? versions[0]?.version ?? ''
+  const icon = plugin.icon !== undefined && !plugin.icon.startsWith('data:') && route !== undefined
+    && ICON_MEDIA_TYPES.has(posix.extname(new URL(plugin.icon).pathname).toLowerCase())
+    && route.urls(plugin.icon).length > 1
+    ? `${ICON_ROUTE}?url=${encodeURIComponent(indexUrl)}&name=${encodeURIComponent(plugin.name)}`
+    : plugin.icon
   return {
     ...plugin,
+    ...icon === undefined ? {} : { icon },
     versions,
     ...defaultVersion === undefined ? {} : { defaultVersion },
     installation: installationOf(bundle, measured),
