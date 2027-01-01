@@ -30,6 +30,10 @@ export interface DownloadConfig {
   readonly healthWindowMs: number
   /** Maximum simultaneous initial HTTPS requests. */
   readonly probeConcurrency: number
+  /** Body bytes to compare before choosing a mirror for a large file. */
+  readonly probeBytes: number
+  /** Milliseconds to collect a sample and to reassess slow transfers. */
+  readonly slowWindowMs: number
   /** Largest acceptable download in bytes. */
   readonly maxAssetBytes: number
 }
@@ -42,7 +46,9 @@ export const downloadConfig: Schema<Partial<DownloadConfig>, DownloadConfig> = S
   idleTimeoutMs: milliseconds.default(20_000),
   totalTimeoutMs: milliseconds.default(600_000),
   healthWindowMs: milliseconds.default(900_000),
-  probeConcurrency: Schema.number().step(1).min(1).max(2).default(2),
+  probeConcurrency: Schema.number().step(1).min(1).max(5).default(5),
+  probeBytes: Schema.number().step(1).min(1).max(1024 * 1024).default(256 * 1024),
+  slowWindowMs: milliseconds.default(2_000),
   maxAssetBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 1024 ** 2),
 })
 
@@ -117,6 +123,19 @@ interface ManagedTransport extends Transport {
 interface SourceChoice {
   readonly source: Source
   readonly healthKey: string
+}
+
+interface Sample {
+  readonly response: IncomingMessage
+  readonly bytesPerMs: number
+}
+
+function fastestSample(samples: ReadonlyMap<SourceChoice, Sample>) {
+  let best: { choice: SourceChoice; bytesPerMs: number } | undefined
+  for (const [choice, { response, bytesPerMs }] of samples) {
+    if (response.readable && (!best || bytesPerMs > best.bytesPerMs)) best = { choice, bytesPerMs }
+  }
+  return best
 }
 
 interface ResumablePart {
@@ -330,19 +349,72 @@ async function writeChunk(file: FileHandle, chunk: Buffer, offset: number): Prom
   }
 }
 
+/** Keep the sample in the paused response so the selected request continues from byte zero. */
+async function sampleBody(transfer: Transfer, size: number, windowMs: number, signal: AbortSignal): Promise<number> {
+  const { response } = transfer
+  const ready = Promise.withResolvers<number>()
+  const closed = () => { ready.reject(new MirrorFault('network', true)) }
+  const inspect = () => {
+    if (response.readableLength >= size) {
+      ready.resolve(size)
+      return
+    }
+    // A sized read raises the stream's buffer limit. Only a truncated response can return fewer bytes at EOF.
+    if (response.read(size) !== null || response.destroyed || response.readableEnded) closed()
+  }
+  const timer = setTimeout(() => {
+    if (response.readableLength) ready.resolve(response.readableLength)
+    else ready.reject(new MirrorFault('idle-timeout', true))
+  }, windowMs)
+  response.on('readable', inspect)
+  response.once('end', closed)
+  response.once('close', closed)
+  try {
+    inspect()
+    return await ready.promise
+  } catch (error) {
+    await transfer.close()
+    signal.throwIfAborted()
+    throw error
+  } finally {
+    clearTimeout(timer)
+    response.off('readable', inspect)
+    response.off('end', closed)
+    response.off('close', closed)
+  }
+}
+
 async function transferBody(
   transfer: Transfer,
   part: FileHandle,
   item: Resource,
   signal: AbortSignal,
-  idleMs: number,
+  config: DownloadConfig,
+  alternatives: ReadonlyMap<SourceChoice, Sample>,
   notify: (progress: Progress) => void,
 ): Promise<{ fault: MirrorFault; partial?: ResumablePart } | undefined> {
   const { response, offset, etag, url } = transfer
   let bytes = offset
   if (offset === 0) await disk(() => part.truncate(0))
   const idle = new MirrorFault('idle-timeout', true)
-  const timer = setTimeout(() => response.destroy(idle), idleMs)
+  const timer = setTimeout(() => response.destroy(idle), config.idleTimeoutMs)
+  let previous = bytes
+  let started = performance.now()
+  const checkSpeed = () => {
+    const now = performance.now()
+    const received = bytes - previous
+    const elapsed = now - started
+    previous = bytes
+    started = now
+    const remaining = item.bytes - bytes
+    if (received >= config.probeBytes || remaining <= config.probeBytes) return
+    // Switching costs a full restart. A different mirror cannot reuse this response's validator.
+    const best = fastestSample(alternatives)
+    if (best && best.bytesPerMs * remaining > (received / elapsed) * item.bytes) {
+      response.destroy(new MirrorFault('slow', true))
+    }
+  }
+  const monitor = item.bytes > config.probeBytes ? setInterval(checkSpeed, config.slowWindowMs) : undefined
   try {
     notify({ phase: 'fetch', host: url.hostname, bytes, total: item.bytes })
     for await (const chunk of response as AsyncIterable<Buffer>) {
@@ -360,12 +432,13 @@ async function transferBody(
     signal.throwIfAborted()
     if (error instanceof HarnessError && !(error instanceof MirrorFault)) throw error
     const fault = error instanceof MirrorFault ? error : new MirrorFault('network', true)
-    if (fault.retryable && etag && bytes > 0 && bytes < item.bytes) {
+    if (fault.retryable && fault.kind !== 'slow' && etag && bytes > 0 && bytes < item.bytes) {
       return { fault, partial: { bytes, etag, url: url.href } }
     }
     return { fault }
   } finally {
     clearTimeout(timer)
+    clearInterval(monitor)
   }
 }
 
@@ -409,8 +482,9 @@ async function downloadFromMirrors(
   if (resumable > 0) sources.unshift(...sources.splice(resumable, 1))
   const ended = new AbortController()
   const requestSignal = AbortSignal.any([signal, ended.signal])
+  const alternatives = new Map<SourceChoice, Sample>()
 
-  const probe = async (choice: SourceChoice, partial?: ResumablePart): Promise<Probe> => {
+  const probe = async (choice: SourceChoice, partial?: ResumablePart, sample = false): Promise<Probe> => {
     const started = performance.now()
     try {
       const transfer = await openTransfer(choice.source, item, partial, requestSignal, config.connectTimeoutMs)
@@ -427,6 +501,12 @@ async function downloadFromMirrors(
           return { transfer: await openTransfer(choice.source, item, undefined, requestSignal, config.connectTimeoutMs) }
         }
       }
+      if (sample) {
+        const windowMs = Math.min(config.slowWindowMs, config.idleTimeoutMs)
+        const bytes = await sampleBody(transfer, Math.min(config.probeBytes, item.bytes), windowMs, requestSignal)
+        const bytesPerMs = bytes / Math.max(1, performance.now() - started)
+        alternatives.set(choice, { response: transfer.response, bytesPerMs })
+      }
       return { transfer }
     } catch (error) {
       if (!(error instanceof MirrorFault)) throw error
@@ -442,7 +522,7 @@ async function downloadFromMirrors(
       const resume = options.resume
       const tag = resume && transfer.etag ? validator(transfer.url.href, transfer.etag) : undefined
       if (resume) resume.checkpoint = undefined
-      const result = await transferBody(transfer, part, item, requestSignal, config.idleTimeoutMs, (progress) => {
+      const result = await transferBody(transfer, part, item, requestSignal, config, alternatives, (progress) => {
         if (resume && tag) {
           resume.checkpoint = progress.bytes > 0 && progress.bytes < item.bytes
             ? { source: choice.source.url, bytes: progress.bytes, validator: tag } : undefined
@@ -479,10 +559,11 @@ async function downloadFromMirrors(
   }
 
   const mirrors = item.orderedSources ? Math.max(1, sources.length - 1) : sources.length
-  const concurrency = saved ? 1 : Math.min(config.probeConcurrency, mirrors)
+  const limit = item.bytes > config.probeBytes ? config.probeConcurrency : Math.min(config.probeConcurrency, 2)
+  const concurrency = saved ? 1 : Math.min(limit, mirrors)
   const pending = new Map<SourceChoice, Promise<{ choice: SourceChoice; candidate: Probe }>>()
   for (const choice of sources.slice(0, concurrency)) {
-    const promise = probe(choice).then(candidate => ({ choice, candidate }))
+    const promise = probe(choice, undefined, concurrency > 1).then(candidate => ({ choice, candidate }))
     // A losing probe can be cancelled before it is selected.
     void promise.catch(() => undefined)
     pending.set(choice, promise)
@@ -492,8 +573,11 @@ async function downloadFromMirrors(
   try {
     while (pending.size) {
       signal.throwIfAborted()
-      const { choice, candidate } = await Promise.race(pending.values())
+      const best = fastestSample(alternatives)
+      const next = best && pending.get(best.choice)
+      const { choice, candidate } = await (next ?? Promise.race(pending.values()))
       pending.delete(choice)
+      alternatives.delete(choice)
       const result = await attempt(choice, candidate)
       if (!result) return
       if (result.partial) {

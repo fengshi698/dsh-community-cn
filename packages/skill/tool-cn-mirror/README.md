@@ -39,7 +39,11 @@ The Host supplies the cache directory and download settings to `createTransport`
 
 FFprobe 9.0.2 uses npmmirror, Tencent Cloud and Huawei Cloud before npm. Windows uses MinGit 2.56.1.2 from Huawei Cloud, npmmirror, Tsinghua TUNA and Nanjing University before Git for Windows. macOS uses the arm64 dugite-native 2.56.1 archive via GH-Proxy before GitHub Releases.
 
-Within one Host, recent failures lower a source’s rank. Success rate and transfer time per byte order the remaining mirrors. Managed archives and GitHub files reserve the original source for fallback. A cached file must pass verification again. One interrupted prefix per digest can survive cancellation or restart. The cache stores fingerprints of the original URL and final URL with its strong ETag. Only a fresh match and an exact byte range allow continuation. A changed validator or a full response restarts the transfer.
+The Host ranks mirrors by recent failures, success rate and transfer time per byte. For a fresh large download it compares actual file data from up to five mirrors (`download.probeConcurrency`). By default the first response to supply 256 KiB (`download.probeBytes`) continues on the same connection. A smaller sample can qualify after two seconds (`download.slowWindowMs`), capped by the idle timeout. Small files and package index lookups contact at most two sources at once. Managed archives and GitHub files reserve the original source for fallback.
+
+If a transfer delivers less than one sample during a window and more than one sample remains, the Host compares the estimated time to finish against the time to restart from the fastest live alternative. It switches only when restarting looks faster. Switching mirrors discards the previous source's bytes. Every completed download and cache hit still requires verification.
+
+One interrupted prefix per digest can survive cancellation or restart. The Host tries its source first, without competing probes. The cache stores fingerprints of the original URL and final URL with its strong ETag. Only a fresh match and an exact byte range allow continuation. A changed validator or a full response restarts the transfer.
 
 <a id="staging"></a>
 ## Staging
@@ -60,9 +64,13 @@ The Host verifies managed files without starting a subprocess when looking up th
 <a id="desktop-tools"></a>
 ## Desktop tools
 
-The Desktop overlay sets `shellOnly` to true. After ordinary shell authorization, a direct `ffmpeg`, `ffprobe` or `git` invocation in a local writable Session resolves to a verified executable. The original arguments and tool call remain intact. The Host never changes the global search path, replays the command, or asks the user to select a package.
+The Desktop overlay sets `shellOnly` to true. After ordinary shell authorization, a direct `ffmpeg`, `ffprobe` or `git` invocation in a local writable Session resolves to a verified executable. The Host preserves the shell call and its arguments, leaves the system search path unchanged and never replays commands.
 
-Read-only Sessions, remote workspaces, scripts and arbitrary explicit paths retain normal shell resolution. Fresh shells pass the resolved working directory to the Host. The Host recognizes bundled Python and pnpm paths as well as bare package manager names.
+The Host also recognizes bare `ffmpeg` and `ffprobe` commands in simple lists and pipelines, including `ls clip.mp4; ffprobe clip.mp4`. In Bash, this also covers simple branches and loops such as `for f in *.mp4; do ffprobe "$f"; done`. It prepares each referenced executable once before the shell evaluates the list, even if a conditional branch later skips it. Quoted arguments, explicit executable paths and embedded scripts do not request tools. For complex scripts, invoke each media tool in its own shell call.
+
+A lookup such as `which ffmpeg`, `command -v ffmpeg` or `Get-Command ffmpeg` can find a verified managed executable. A standalone lookup never starts a download. If the tool is missing, the result reminds the model to invoke it by name so the Host can prepare it. A lookup and invocation of the same tool in one simple list share the verified path.
+
+Read-only Sessions, remote workspaces, separate scripts and arbitrary explicit paths retain normal shell resolution. Fresh shells pass the resolved working directory to the Host. The Host recognizes bundled Python and pnpm paths as well as bare package manager names.
 
 A plain `pip install`, `python -m pip install`, `uv pip install`, `uv add`, `uv sync`, `uv run --with`, `uv tool`, `uvx`, `uv python install`, `npm install`, `pnpm add`, `pnpm install`, `pnpm dlx` or `npx` command (including `@scope/*` public packages, runner arguments, and Playwright, Puppeteer, Electron or Sharp binary mirrors) can use a verified domestic index for that process; `ctx.stdioMcpLaunch` shares the same mirror routing and falls back to the bundled Node, pnpm and Python runtime for local `stdio` MCP servers when system binaries are absent. The Host checks simple local manifests (`package.json`, `requirements.txt`, `pyproject.toml`) before probing the first package on the mirror. It skips unpublished 404 packages, credentials, custom sources and existing Node lockfiles. New npm locks omit registry URLs. After probing, the package manager owns dependency checks, downloads and its cache. Network failures lower the index’s rank on the next call.
 
@@ -134,7 +142,7 @@ Registering or removing the tools changes the tool schema prefix.
 
 #### What the model sees
 
-Tool results return verified workspace paths, local tool preparation outcomes, or sanitized source observations. A failed simple shell command can carry a short preparation or diagnosis hint.
+The native shell preserves the original output and exit status. A lookup without a managed installation adds a hint to invoke the tool directly. A verified media download adds its tool version, source hostname and archive size to the result. Cache hits produce no download notice. Separately registered tools return verified workspace paths, preparation outcomes or sanitized source observations. A failed command can carry a short preparation or diagnosis hint.
 
 #### Token effect
 

@@ -57,6 +57,12 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+it('keeps registry metadata probes limited to two hosts when the first pair is available', async () => {
+  const router = new PackageRouter(downloadConfig({}))
+  expect(await router.route('pip install requests', cwd, root, signal)).toContain(pythonMirrors[0])
+  expect(get.mock.calls.map(([url]) => url)).toEqual(pythonMirrors.slice(0, 2).map(base => base + '/simple/requests/'))
+})
+
 it.each(['pip', 'pip3', 'python -m pip', 'python3 -m pip', 'uv pip'])('scopes the selected index to one %s install', async (manager) => {
   const prefix = manager + ' install'
   expect(await route(prefix + ' -U requests==2.32.4 pillow')).toBe(prefix + ' --index-url=' + pythonMirrors[0] + '/simple/ -U requests==2.32.4 pillow')

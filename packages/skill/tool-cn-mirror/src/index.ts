@@ -25,7 +25,7 @@ import { createToolStore } from './prepare.ts'
 import { installShellResolver } from './shell.ts'
 import { invocation } from './resolve.ts'
 import { bindSessionRun, runConfig, type RunConfig } from './run.ts'
-import type { Envelope, NpmFile, Target, ToolId } from './types.ts'
+import type { Envelope, NpmFile, Progress, Target, ToolId } from './types.ts'
 import { createTransport, downloadConfig, type DownloadConfig } from './transport.ts'
 import { createVideoCompressor, videoConfig, videoName, type VideoConfig } from './video.ts'
 
@@ -100,7 +100,9 @@ export function apply(ctx: Context, config: Config): void {
   const store = createToolStore({ home: profile.home, target, catalog, stage: createStage(config.stage), transport })
   ctx.effect(() => () => store.close(), 'community managed tool store')
   const sessionRun = bindSessionRun(ctx, config.run, exe => store.isApprovedExecutable(exe), store.launchEnvironment)
-  const prepare = (id: ToolId, exec: ToolExecution) => store.prepare({ id, signal: exec.signal, notify: () => undefined }, sessionRun(exec))
+  const prepare = (id: ToolId, exec: ToolExecution, notify: (progress: Progress) => void = () => undefined) => {
+    return store.prepare({ id, signal: exec.signal, notify }, sessionRun(exec))
+  }
   const github = selectPublicCatalog(config.publicFiles, config.publicMirrorManifest ?? undefined)
   const publicGithub = createPublicGithubRoute(store, signal => sessionRun({ signal }), config.download.healthWindowMs)
   const packageRouter = new PackageRouter(config.download)
@@ -110,6 +112,7 @@ export function apply(ctx: Context, config: Config): void {
     const resources = new PublicResources(transport, github, config.download)
     ctx.provide('publicArchive', (url, signal) => resources.skill(url, signal))
     installShellResolver(ctx, prepare, {
+      current: id => store.current(id),
       resources,
       packages: packageRouter,
       publicGithub,

@@ -39,7 +39,11 @@ Host 调用 `createTransport` 时提供缓存目录和下载设置。传输层�
 
 FFprobe 9.0.2 优先使用 npmmirror、腾讯云和华为云，失败后回退到 npm 官方源。Windows 优先从华为云、npmmirror、清华 TUNA 和南京大学下载 MinGit 2.56.1.2，失败后回退到 Git for Windows 发布页。macOS 通过 GH-Proxy 下载 arm64 版 dugite-native 2.56.1，失败后回退到 GitHub 原始发布地址。
 
-Host 在运行期间降低近期失败来源的优先级，再按成功率和每字节传输时间为镜像排序。受管安装包和 GitHub 文件最后尝试官方源。每次复用缓存都要重新校验。取消或重启后，每个摘要最多保留一份未完成的下载。缓存用指纹标识原始地址、最终地址和强 ETag。只有重新匹配成功且字节范围正确时才会续传。校验标识变化或服务器返回整个文件时，从头下载。
+Host 根据近期失败情况、成功率和每字节传输时间为镜像排序。首次下载大文件时，Host 最多同时向五个镜像请求实际文件（`download.probeConcurrency`）。默认先收到 256 KiB 正文（`download.probeBytes`）的连接会继续下载。两秒（`download.slowWindowMs`）后也可使用较小的样本，等待时间不超过空闲超时上限。小文件和软件包索引查询最多同时请求两个来源。受管安装包和 GitHub 文件最后尝试官方源。
+
+如果一个检测周期内收到的数据少于一个样本，且剩余数据大于一个样本，Host 会比较继续下载和从最快的可用备选镜像重新下载的预计耗时。只有预计重新下载更快时才切换。切换镜像时丢弃原来源的数据。每次下载完成或复用缓存都要校验文件。
+
+取消或重启后，每个摘要最多保留一份未完成的下载。Host 优先尝试从原来源续传，此时不并发探测其他镜像。缓存用指纹标识原始地址、最终地址和强 ETag。只有重新匹配成功且字节范围正确时才会续传。校验标识变化或服务器返回整个文件时，从头下载。
 
 <a id="staging"></a>
 ## 安装检查
@@ -60,9 +64,13 @@ Host 查询当前安装时会核验受管文件，无需启动子进程。
 <a id="desktop-tools"></a>
 ## 桌面工具
 
-桌面配置将 `shellOnly` 设为 true。在本地可写会话中，直接调用 `ffmpeg`、`ffprobe` 或 `git` 的命令通过原有 Shell 权限检查后，Host 会自动定位已验证的程序。原有工具调用和命令参数保持不变。Host 不修改全局搜索路径，不重放命令，也不要求用户选择安装包。
+桌面配置将 `shellOnly` 设为 true。在本地可写会话中，直接调用 `ffmpeg`、`ffprobe` 或 `git` 的命令通过原有 Shell 权限检查后，Host 会自动定位已验证的程序。Host 保留原有 Shell 调用和命令参数，不修改系统搜索路径，也不重放命令。
 
-只读会话、远程工作区、脚本和用户指定的其他程序路径沿用原有 Shell 行为。新建 Shell 会传入实际工作目录。除直接调用包管理器外，Host 也识别桌面版自带的 Python 和 pnpm 路径。
+Host 还能识别简单命令列表和管道中按名称调用的 `ffmpeg` 和 `ffprobe`，例如 `ls clip.mp4; ffprobe clip.mp4`。在 Bash 中也支持简单的条件分支和循环，例如 `for f in *.mp4; do ffprobe "$f"; done`。Host 会在 Shell 执行前为列表中调用的每种工具准备一次，即使条件分支随后跳过该命令。引号内的参数、指定的程序路径和内嵌脚本不会触发工具准备。复杂脚本中如需自动准备工具，请单独发起 Shell 调用。
+
+`which ffmpeg`、`command -v ffmpeg` 和 `Get-Command ffmpeg` 等查询可以找到已校验的受管程序。单独查询不会下载工具。如果工具缺失，查询结果会提示模型直接按名称调用，由 Host 按需准备。同一简单命令列表中对同一工具的查询和调用共用已校验的路径。
+
+只读会话、远程工作区、独立脚本和用户指定的其他程序路径沿用原有 Shell 行为。新建 Shell 会传入实际工作目录。除直接调用包管理器外，Host 也识别桌面版自带的 Python 和 pnpm 路径。
 
 简单的 `pip install`、`python -m pip install`、`uv pip install`、`uv add`、`uv sync`、`uv run --with`、`uv tool`、`uvx`、`uv python install`、`npm install`、`pnpm add`、`pnpm install`、`pnpm dlx` 和 `npx` 命令（支持 `@scope/*` 公开包、执行参数以及 Playwright、Puppeteer、Electron、Sharp 二进制镜像）可使用仅对本次生效的已验证国内源；`ctx.stdioMcpLaunch` 复用同一镜像探测逻辑，并在缺少系统程序时为本地 `stdio` MCP 服务回退随包 Node、pnpm 与 Python 运行时。Host 会先检查本地简单依赖清单（`package.json`、`requirements.txt`、`pyproject.toml`），再用第一个包向镜像探测。镜像返回 404 的私有包、凭据、自定义源以及已有 Node 锁文件的项目沿用原命令。npm 新建的锁文件省略镜像地址。包管理器负责依赖检查、下载和缓存。安装时的网络故障会降低该镜像在后续调用中的优先级。
 
@@ -134,7 +142,7 @@ Host 内置 [is-number 7.0.0](https://www.npmjs.com/package/is-number/v/7.0.0) �
 
 #### 模型看到的内容
 
-工具结果包含已验证的工作区路径、本地工具准备结果或脱敏的来源检查记录。简单 Shell 命令失败时可以附带简短的准备或诊断提示。
+原生 Shell 保留原始输出和退出状态。查询时如果没有受管程序，结果会提示模型直接按名称调用工具。成功下载并校验媒体工具后，结果会附上版本、来源主机名和安装包字节数。命中缓存时不会提示下载。单独注册的工具返回已验证的工作区路径、工具准备结果或脱敏的来源检查记录。命令失败时可以附带简短的准备或诊断提示。
 
 #### Token 影响
 

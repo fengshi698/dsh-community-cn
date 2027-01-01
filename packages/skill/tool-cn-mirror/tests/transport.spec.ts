@@ -216,6 +216,140 @@ describe('mirror transport', () => {
     expect(await readdir(root)).toEqual([basename(path)])
   })
 
+  it('races actual bytes across the catalog mirrors and reuses the winning response', async () => {
+    const mirrors = [a, b, ...['c', 'd', 'e'].map(host => ({ url: `https://${host}.test/tool.whl`, redirects: [] }))]
+    const official = { url: 'https://origin.test/tool.whl', redirects: [] }
+    const bytes = Buffer.alloc(512 * 1024, 17)
+    const item = { ...download([...mirrors, official], bytes), orderedSources: true, resume: true }
+    const hosts = new Set<string>()
+    serve((request) => {
+      if (request.url.hostname === 'e.test') {
+        finish(request, bytes)
+      } else {
+        request.respond(200, { etag }).write(Buffer.from('trickle'))
+      }
+    })
+    const path = await transport().fetchVerified(item, new AbortController().signal, ({ host }) => { hosts.add(host) })
+    expect(hosts).toEqual(new Set(['e.test']))
+    expect((await readFile(path)).equals(bytes)).toBe(true)
+    expect(requests.map(request => request.url.href)).toEqual(mirrors.map(source => source.url))
+  })
+
+  it('replaces a fast initial burst followed by a slow drip with a faster download', async () => {
+    const bytes = Buffer.alloc(1024, 17)
+    const item = { ...download([a, b], bytes), resume: true }
+    const client = transport({ probeBytes: 64, slowWindowMs: 50 })
+    const hosts: string[] = []
+    serve((request) => {
+      if (request.url.hostname !== 'a.test') return
+      const response = request.respond(200, { etag })
+      response.write(Buffer.alloc(64, 33))
+      const timer = setInterval(() => response.write('x'), 10)
+      response.once('close', () => { clearInterval(timer) })
+    })
+    const path = await client.fetchVerified(item, new AbortController().signal, (progress) => {
+      if (progress.phase !== 'fetch') return
+      if (hosts.at(-1) !== progress.host) hosts.push(progress.host)
+      if (progress.host === 'a.test' && progress.bytes === 64) finish(requests[1]!, bytes)
+    })
+    expect(hosts).toEqual(['a.test', 'b.test'])
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.options.headers).not.toHaveProperty('Range')
+    expect((await readFile(path)).equals(bytes)).toBe(true)
+    expect(await readdir(root)).toEqual([basename(path)])
+  })
+
+  it('switches to the fastest live sample even when it came last in the catalog', async () => {
+    const bytes = Buffer.alloc(2048, 17)
+    const c = { url: 'https://c.test/tool.whl', redirects: [] }
+    const client = transport({ probeBytes: 64, slowWindowMs: 80, connectTimeoutMs: 500 })
+    const item = download([a, b, c], bytes)
+    const hosts = new Set<string>()
+    serve((request) => {
+      if (request.url.href === a.url) request.respond(200).write(bytes.subarray(0, 64))
+    })
+    await client.fetchVerified(item, new AbortController().signal, ({ host, bytes: received }) => {
+      hosts.add(host)
+      if (host !== 'a.test' || received !== 64) return
+      finish(requests[2]!, bytes)
+      const timer = setTimeout(() => { finish(requests[1]!, bytes) }, 15)
+      onTestFinished(() => { clearTimeout(timer) })
+    })
+    expect([...hosts]).toEqual(['a.test', 'c.test'])
+    expect(client.diagnostics(item).map(row => row.category)).toEqual(['slow', 'no-observation', 'success'])
+  })
+
+  it('keeps a viable slow transfer when the sampled peer has disconnected', async () => {
+    const bytes = Buffer.alloc(1024, 17)
+    const client = transport({ probeBytes: 64, slowWindowMs: 40 })
+    const item = download([a, b], bytes)
+    serve((request) => {
+      if (request.url.href === b.url) {
+        const peer = request.respond(200)
+        peer.write(bytes.subarray(0, 64))
+        const disconnect = setTimeout(() => { request.disconnect('ECONNRESET') }, 10)
+        peer.once('close', () => { clearTimeout(disconnect) })
+        return
+      }
+      const response = request.respond(200)
+      response.write(bytes.subarray(0, 64))
+      const finishTransfer = setTimeout(() => response.end(bytes.subarray(64)), 140)
+      response.once('close', () => { clearTimeout(finishTransfer) })
+    })
+    const path = await client.fetchVerified(item, new AbortController().signal, ignoreProgress)
+    expect((await readFile(path)).equals(bytes)).toBe(true)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('continues a partial sample when no mirror supplies a full sample within the window', async () => {
+    const client = transport({ probeBytes: 16, slowWindowMs: 25 })
+    let stream: Response | undefined
+    serve((request) => {
+      if (request.url.href === a.url) {
+        stream = request.respond(200)
+        stream.write(originalBytes.subarray(0, split))
+      } else request.respond(404).end()
+    })
+    const result = await client.fetchVerified(download([a, b]), new AbortController().signal, ({ bytes }) => {
+      if (bytes === split) stream?.end(originalBytes.subarray(split))
+    })
+    expect(await readFile(result)).toEqual(originalBytes)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('discards a fast corrupt body and verifies the next mirror before contacting the official source', async () => {
+    const official = { url: 'https://origin.test/tool.whl', redirects: [] }
+    const item = { ...download([a, b, official]), orderedSources: true }
+    const client = transport({ probeBytes: 8, connectTimeoutMs: 500 })
+    serve((request) => {
+      if (request.url.href === a.url) finish(request, Buffer.alloc(item.bytes))
+    })
+    const result = await client.fetchVerified(item, new AbortController().signal, ({ host, phase }) => {
+      if (host === 'a.test' && phase === 'verify') finish(requests[1]!)
+    })
+    expect(await readFile(result)).toEqual(originalBytes)
+    expect(client.diagnostics(item).map(row => row.verification)).toEqual(['mismatch', 'verified', 'not-checked'])
+    expect(requests).toHaveLength(2)
+  })
+
+  it('cancels all paused responses without publishing a partial sample', async () => {
+    const controller = new AbortController()
+    const started = Promise.withResolvers<Response>()
+    serve((request) => {
+      const response = request.respond(200, { etag })
+      response.write(originalBytes.subarray(0, split))
+      if (request.url.href === b.url) started.resolve(response)
+    })
+    const item = { ...download([a, b]), resume: true }
+    const result = transport().fetchVerified(item, controller.signal, ignoreProgress)
+    const paused = await started.promise
+    expect(paused.readableLength).toBe(split)
+    controller.abort()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    expect(paused.destroyed).toBe(true)
+    expect(await readdir(root)).toEqual([])
+  })
+
   it('separates integrity failures from successful verification in diagnostics without new requests', async () => {
     serve((request) => {
       finish(request, request.url.hostname === 'a.test' ? Buffer.alloc(originalBytes.length) : originalBytes)
@@ -500,10 +634,12 @@ it.each(['same', 'changed', 'corrupt'])('reopens an interrupted archive with a %
       }).end(originalBytes.subarray(split))
     } else finish(request)
   })
-  const result = transport().fetchVerified(item, new AbortController().signal, ignoreProgress)
+  const result = transport().fetchVerified({ ...item, sources: [b, a, { url: 'https://origin.test/file', redirects: [] }] },
+    new AbortController().signal, ignoreProgress)
   const path = await result
   expect(await readFile(path)).toEqual(originalBytes)
   expect(await readdir(root)).toEqual([basename(path)])
+  expect(requests.every(request => request.url.href === a.url)).toBe(true)
   if (kind === 'corrupt') {
     expect(requests).toHaveLength(4)
     expect(requests[3]?.options.headers).not.toHaveProperty('Range')

@@ -594,14 +594,15 @@ export class PackageRouter {
     const mirrors = kind === 'npm' ? npmMirrors : pythonMirrors
     const choices = this.health.rank(mirrors.map(base => ({ base, healthKey: base })))
     const timeout = AbortSignal.timeout(this.config.connectTimeoutMs)
-    const groups = Math.ceil(choices.length / this.config.probeConcurrency)
-    for (let i = 0; i < choices.length; i += this.config.probeConcurrency) {
+    const concurrency = Math.min(2, this.config.probeConcurrency)
+    const groups = Math.ceil(choices.length / concurrency)
+    for (let i = 0; i < choices.length; i += concurrency) {
       signal.throwIfAborted()
       if (timeout.aborted) return undefined
       const ended = new AbortController()
       const budget = AbortSignal.timeout(Math.ceil(this.config.connectTimeoutMs / groups))
       const active = AbortSignal.any([signal, timeout, budget, ended.signal])
-      const pending = choices.slice(i, i + this.config.probeConcurrency).map(async ({ base }) => {
+      const pending = choices.slice(i, i + concurrency).map(async ({ base }) => {
         const started = performance.now()
         const outcome = await probe(base, kind, name, active).catch((): ProbeOutcome => 'failed')
         if (!signal.aborted && !ended.signal.aborted && outcome !== 'not-found') {

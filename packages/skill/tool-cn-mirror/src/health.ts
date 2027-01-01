@@ -1,7 +1,7 @@
 /** Recent transport observations owned by one Host mirror transport. */
 
 /** Remote failures that can affect mirror order. */
-export type MirrorFailure = 'connect-timeout' | 'idle-timeout' | 'network' | 'tls'
+export type MirrorFailure = 'connect-timeout' | 'idle-timeout' | 'slow' | 'network' | 'tls'
   | 'rate-limited' | 'status' | 'redirect' | 'response' | 'integrity'
 
 interface Observation {

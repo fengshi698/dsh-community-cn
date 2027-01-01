@@ -101,7 +101,7 @@ it('loads the community overlay once and removes its tool and store on hot unloa
     expect(excluded.count('cn_npm_install')).toBe(0)
   }
   expect(desktop.ctx.loader.resolve('community-managed-tools').fiber?.effectiveConfig).toMatchObject({
-    download: { probeConcurrency: 2, totalTimeoutMs: 600_000 },
+    download: { probeConcurrency: 5, probeBytes: 262_144, slowWindowMs: 2_000, totalTimeoutMs: 600_000 },
     stage: { maxEntries: 2048 }, run: { timeoutMs: 120_000, graceMs: 2_000 },
   })
   await desktop.ctx.loader.root.update([])
@@ -481,4 +481,67 @@ it('keeps public downloads behind native approval and drops both resolvers on un
   expect(ctx.get('publicArchive')).toBeUndefined()
   expect(ctx.get('publicGithub')).toBeUndefined()
   expect(ctx.get('localShellCommand')).toBeUndefined()
+})
+
+it('guides native media discovery without downloading on a lookup or rewriting the shell outcome', async () => {
+  const { ctx, call, answer } = await boot('desktop', true, 'workspace-write', true)
+  const missing = '[exit code: 1]'
+  for (const name of ['bash', 'pwsh']) {
+    ctx.tools.register(defineTool({
+      name, description: 'Local shell', parameters: { command: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args, exec) {
+        const line = await ctx.localShellCommand!(args.command, exec)
+        return line === args.command ? missing : line
+      },
+    }))
+    const command = name === 'bash' ? 'command -v ffmpeg' : 'Get-Command ffmpeg -ErrorAction SilentlyContinue'
+    const result = await call(name, { command })
+    expect(result.value).toBe(missing)
+    expect(result.content[0]).toEqual({ type: 'text', text: missing })
+    expect(JSON.stringify(result.content[1])).toMatch(/ffmpeg.*mirror/iu)
+    expect(JSON.stringify(result.content)).not.toContain('cn_prepare_tool')
+    if (name === 'bash') {
+      const lookup = await call('bash', { command: 'if command -v ffmpeg >/dev/null; then echo available; fi' })
+      expect(JSON.stringify(lookup.content[1])).toMatch(/ffmpeg.*mirror/iu)
+    }
+    store.current.mockResolvedValueOnce({ id, exe: '/checked/ffmpeg', origin: 'managed', version: '9' })
+    expect((await call(name, { command })).value).toContain("'/checked/ffmpeg'")
+    expect((await call(name, { command: 'echo ffmpeg' })).content).toEqual([{ type: 'text', text: missing }])
+  }
+  expect(answer).not.toHaveBeenCalled()
+  expect(store.prepare).not.toHaveBeenCalled()
+})
+
+it('reports only the verified media download host to the native shell caller and preserves the command output', async () => {
+  const { ctx, call } = await boot('desktop', true, 'workspace-write', true)
+  ctx.tools.register(defineTool({
+    name: 'bash', description: 'Local shell', parameters: { command: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    async execute(args, exec) {
+      await ctx.localShellCommand!(args.command, exec)
+      return 'encoded'
+    },
+  }))
+  store.prepare.mockImplementationOnce(async ({ notify }) => {
+    notify({ phase: 'verify', host: 'failed.example', bytes: 37, total: 37 })
+    notify({ phase: 'verify', host: 'mirrors.example', bytes: 37, total: 37 })
+    return { id, exe: '/local/private/ffmpeg', origin: 'managed', version: '9.0' }
+  })
+  const result = await call('bash', { command: 'ls; ffmpeg -version' })
+  expect(result.value).toBe('encoded')
+  expect(result.content).toMatchInlineSnapshot(`
+    [
+      {
+        "text": "encoded",
+        "type": "text",
+      },
+      {
+        "text": "Desktop downloaded and verified ffmpeg 9.0 from mirrors.example (37 bytes) for this command. The system PATH is unchanged.",
+        "type": "text",
+      },
+    ]
+  `)
+  store.prepare.mockResolvedValueOnce({ id, exe: '/local/private/ffmpeg', origin: 'managed', version: '9.0' })
+  expect((await call('bash', { command: 'ffmpeg -version' })).content).toEqual([{ type: 'text', text: 'encoded' }])
 })

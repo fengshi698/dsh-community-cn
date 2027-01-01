@@ -78,6 +78,16 @@ export function toolEnv(tool: Pick<Ready, 'exe'>, parent: NodeJS.ProcessEnv, wor
 }
 
 /**
+ * Quote one executable path as an argument to a shell lookup.
+ * @param value - Verified executable or argument.
+ * @param shell - Shell receiving the literal.
+ * @returns A single quoted word.
+ */
+export function shellWord(value: string, shell: string): string {
+  return shell === 'pwsh' ? "'" + value.replaceAll("'", "''") + "'" : "'" + value.replaceAll("'", "'\\''") + "'"
+}
+
+/**
  * Quote a verified executable without evaluating the path as a script.
  * @param ready - Checked installation from the Host store.
  * @param shell - Shell used for the next invocation.
@@ -85,7 +95,7 @@ export function toolEnv(tool: Pick<Ready, 'exe'>, parent: NodeJS.ProcessEnv, wor
  */
 export function invocation(ready: Ready, shell: string): string {
   const { exe } = ready
-  const quote = (value: string) => shell === 'pwsh' ? "'" + value.replaceAll("'", "''") + "'" : "'" + value.replaceAll("'", "'\\''") + "'"
+  const quote = (value: string) => shellWord(value, shell)
   const command = (shell === 'pwsh' ? '& ' : '') + quote(exe)
   if (ready.origin !== 'managed' || ready.id !== 'git') return command
   const windows = /^[a-z]:[\\/]/iu.test(exe)

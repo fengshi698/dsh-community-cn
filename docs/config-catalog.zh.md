@@ -5934,6 +5934,10 @@ export interface DownloadConfig {
   readonly healthWindowMs: number
   /** Maximum simultaneous initial HTTPS requests. */
   readonly probeConcurrency: number
+  /** Body bytes to compare before choosing a mirror for a large file. */
+  readonly probeBytes: number
+  /** Milliseconds to collect a sample and to reassess slow transfers. */
+  readonly slowWindowMs: number
   /** Largest acceptable download in bytes. */
   readonly maxAssetBytes: number
 }
