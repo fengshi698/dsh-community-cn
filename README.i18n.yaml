@@ -3,14 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.en.md
 /dsh-community-cn:
-  en: 84bbc5bdcf33e2f9
-  zh: 1abe3db09476949d
+  en: 38aa9bfc8d46e448
+  zh: a47fd99bd6c6ff16
+/dsh-community-cn/advantages-over-the-official-edition:
+  en: d3b3a69533bcab91
+  zh: d663514ad7cb5b38
 /dsh-community-cn/why-this-fork-exists:
-  en: e25b4fc73e88825e
-  zh: 34d0edcf276e5d3a
+  en: f342fe73648d9cc0
+  zh: 988f1a0c581566b6
 /dsh-community-cn/developer-preview:
-  en: 758527213fad1b8b
-  zh: 407f3f87c2cd078d
+  en: c28f2ba5d7584291
+  zh: e9117a750f70a6ce
 /dsh-community-cn/run:
   en: 4e0248e4c6474fc6
   zh: 5491f0aa70750247
