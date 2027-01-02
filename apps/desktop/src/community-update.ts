@@ -24,6 +24,10 @@ export interface Release {
 /** Reviewed per-build trust. The publisher is a Developer ID team or an Authenticode certificate SHA-256. */
 export interface CommunitySource {
   readonly feed: string
+  /** Optional fallback HTTPS feed URLs tried in order when the primary feed is unavailable. */
+  readonly fallbackFeeds?: readonly string[]
+  /** Optional additional approved HTTPS origins allowed for signed artifacts and CDN redirects. */
+  readonly allowedOrigins?: readonly string[]
   readonly keyId: string
   readonly publicKey: KeyObject
   readonly publisher?: string | undefined
@@ -45,15 +49,40 @@ function secureURL(value: string): URL | undefined {
   if (url && url.href === value && url.protocol === 'https:' && !url.username && !url.password && !url.hash && !url.search) return url
 }
 
+function secureOrigin(value: string): string | undefined {
+  const parsed = URL.parse(value)
+  if (parsed && parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.hash && !parsed.search) {
+    return parsed.origin
+  }
+}
+
+function collectApprovedOrigins(feed: string, allowedOrigins?: readonly string[]): Set<string> {
+  const origins = new Set<string>()
+  const primary = secureURL(feed)?.origin
+  if (primary) origins.add(primary)
+  for (const extra of allowedOrigins ?? []) {
+    const origin = secureOrigin(extra)
+    if (origin) origins.add(origin)
+  }
+  return origins
+}
+
 /**
  * @param url - Artifact URL to issue or accept.
  * @param target - Native platform and architecture.
  * @param feed - Build-owned metadata URL.
- * @returns Whether the URL has an eligible filename and shares the approved HTTPS origin.
+ * @param allowedOrigins - Optional additional approved HTTPS CDN origins.
+ * @returns Whether the URL has an eligible filename and shares an approved HTTPS origin.
  */
-export function communityArtifactURL(url: string, target: string, feed: string): boolean {
+export function communityArtifactURL(
+  url: string,
+  target: string,
+  feed: string,
+  allowedOrigins?: readonly string[],
+): boolean {
   const artifact = secureURL(url)
-  return !!artifact && artifact.origin === secureURL(feed)?.origin
+  const approved = collectApprovedOrigins(feed, allowedOrigins)
+  return !!artifact && approved.has(artifact.origin)
     && /\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:zip|exe)$/u.test(artifact.pathname)
     && artifact.pathname.endsWith(target === 'darwin-arm64' ? '.zip' : '.exe')
 }
@@ -88,13 +117,35 @@ function authenticate(input: unknown, source: CommunitySource): SignedRelease | 
   if (typeof appId !== 'string' || typeof channel !== 'string' || typeof target !== 'string'
     || typeof version !== 'string' || valid(version) !== version || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0
     || typeof sha256 !== 'string' || !hexHash.test(sha256) || typeof url !== 'string') return
-  if (!communityArtifactURL(url, target, source.feed)) return
+  if (!communityArtifactURL(url, target, source.feed, source.allowedOrigins)) return
   return { expiresAt: data.expiresAt, sha512: data.sha512, release: { appId, channel, target, version, bytes: size, sha256, url } }
 }
 
-async function readFeed(feed: string): Promise<unknown> {
-  const response = await fetch(feed, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(15_000) })
-  if (response.status !== 200 || !response.body) throw new CommunityUpdateError('Community feed unavailable', 'DESKTOP_COMMUNITY_FEED_UNAVAILABLE')
+async function readFeed(feed: string, allowedOrigins?: ReadonlySet<string>): Promise<unknown> {
+  const hasExtraOrigins = Boolean(allowedOrigins && allowedOrigins.size > 1)
+  let current = feed
+  let response: Response | undefined
+  for (let hop = 0; hop <= (hasExtraOrigins ? 3 : 0); hop++) {
+    response = await fetch(current, {
+      redirect: hasExtraOrigins ? 'manual' : 'error',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (hasExtraOrigins && response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location')
+      await response.body?.cancel()
+      const next = location ? URL.parse(location, current) : null
+      if (!next || next.protocol !== 'https:' || next.username || next.password || !allowedOrigins?.has(next.origin)) {
+        throw new CommunityUpdateError('Community feed redirect rejected', 'DESKTOP_COMMUNITY_FEED_UNAVAILABLE')
+      }
+      current = next.href
+      continue
+    }
+    break
+  }
+  if (!response || response.status !== 200 || !response.body) {
+    throw new CommunityUpdateError('Community feed unavailable', 'DESKTOP_COMMUNITY_FEED_UNAVAILABLE')
+  }
   const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of response.body) {
@@ -124,11 +175,19 @@ export class CommunityUpdates {
     return this.source?.page && secureURL(this.source.page)?.href
   }
 
+  /** Approved HTTPS origins for signed artifacts and multi-CDN redirects when multi-origin distribution is configured. */
+  get approvedRedirectOrigins(): ReadonlySet<string> | undefined {
+    if (!this.source?.allowedOrigins?.length) return undefined
+    return collectApprovedOrigins(this.source.feed, this.source.allowedOrigins)
+  }
+
   /** Only reviewed HTTPS feeds with both kinds of verification support automatic checks. */
   get enabled(): boolean {
     const publisher = this.source?.publisher
     if (!publisher || !secureURL(this.source.feed) || !this.source.keyId
       || this.source.publicKey.type !== 'public' || this.source.publicKey.asymmetricKeyType !== 'ed25519') return false
+    if ((this.source.fallbackFeeds ?? []).some(candidate => !secureURL(candidate))) return false
+    if ((this.source.allowedOrigins ?? []).some(origin => !secureOrigin(origin))) return false
     if (this.target === 'darwin-arm64') return /^[A-Z0-9]{10}$/u.test(publisher)
     return this.target === 'win32-x64' && hexHash.test(publisher)
   }
@@ -158,8 +217,21 @@ export class CommunityUpdates {
   async latest(installed: string): Promise<SignedRelease | undefined> {
     this.accepted = undefined
     if (!this.enabled || !this.source) return
-    this.updateDecision(await readFeed(this.source.feed), installed, this.target)
-    return this.accepted
+    const feeds = [this.source.feed, ...(this.source.fallbackFeeds ?? [])]
+    const approved = this.approvedRedirectOrigins
+    let lastError: unknown
+    for (const feedUrl of feeds) {
+      try {
+        const envelope = await readFeed(feedUrl, approved)
+        this.updateDecision(envelope, installed, this.target)
+        return this.accepted
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new CommunityUpdateError('Community feed unavailable', 'DESKTOP_COMMUNITY_FEED_UNAVAILABLE')
   }
 
   /** Revoke authority immediately on cancellation or rejection. */

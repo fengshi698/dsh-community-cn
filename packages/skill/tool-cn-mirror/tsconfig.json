@@ -34,6 +34,12 @@
       "path": "../../core/tools"
     },
     {
+      "path": "../../web/web"
+    },
+    {
+      "path": "../../web/web-fetch-http"
+    },
+    {
       "path": "../../sandbox/sandbox"
     },
     {

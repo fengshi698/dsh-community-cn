@@ -1,7 +1,7 @@
 /** Clone an independently pinned public GitHub repository in the caller's approved workspace. */
 
 import type { BigIntStats } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rmdir, unlink } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, unlink } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
@@ -11,7 +11,7 @@ import type { PublicCatalog } from './catalog.ts'
 import { publishDirectory, sameDirectory } from './publish-directory.ts'
 import { gitEnvironment } from './resolve.ts'
 import type { Run } from './run.ts'
-import { missing, sameFile } from './store.ts'
+import { removeEmptyDirectory, sameFile, statIfPresent } from './store.ts'
 import type { Ready } from './types.ts'
 
 /** Public clone tool name shared by the executor and Session approval. */
@@ -57,20 +57,6 @@ export function publicCloneTarget(github: PublicCatalog, repo: Repo): CloneTarge
     || /^(?:\.git|\.?git~\d+)$/iu.test(part)
     || /^(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:[. ]|$)/iu.test(part))) throw pathError()
   return { url: 'https://github.com/' + owner + '/' + name + '.git', snapshot, dir: parts.join(sep) }
-}
-
-function statIfPresent(path: string) {
-  return lstat(path, { bigint: true }).catch((cause: unknown) => {
-    if (missing(cause)) return undefined
-    throw cause
-  })
-}
-
-async function removeEmptyDirectory(path: string): Promise<void> {
-  await rmdir(path).catch((cause: unknown) => {
-    if (missing(cause) || (cause instanceof Error && 'code' in cause && (cause.code === 'ENOTEMPTY' || cause.code === 'EEXIST'))) return
-    throw cause
-  })
 }
 
 interface CloneWorkspace {

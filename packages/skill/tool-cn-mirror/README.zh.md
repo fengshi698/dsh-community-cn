@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在 macOS arm64 和 Windows x64 上，社区桌面版使用原有的 Bash 和 PowerShell 工具。Host 会先检查是否存在可验证的本地安装，仅在缺少可用程序时下载。用户可通过名称和图标识别社区版。
+社区桌面版在全平台启用匿名国内镜像加速（`ctx.communityMirrorEnabled`），并在 macOS arm64 与 Windows x64（`ctx.communityToolTarget`）上通过原有的 Bash 和 PowerShell 工具按需下载与校验受管 FFmpeg、FFprobe 和 Git 程序。Host 会先检查是否存在可验证的本地安装，仅在缺少可用程序时下载。用户可通过名称和图标识别社区版。
 
 ## 目录
 
@@ -72,9 +72,9 @@ Host 还能识别简单命令列表和管道中按名称调用的 `ffmpeg` 和 `
 
 只读会话、远程工作区、独立脚本和用户指定的其他程序路径沿用原有 Shell 行为。新建 Shell 会传入实际工作目录。除直接调用包管理器外，Host 也识别桌面版自带的 Python 和 pnpm 路径。
 
-简单的 `pip install`、`python -m pip install`、`uv pip install`、`uv add`、`uv sync`、`uv run --with`、`uv tool`、`uvx`、`uv python install`、`npm install`、`pnpm add`、`pnpm install`、`pnpm dlx` 和 `npx` 命令（支持 `@scope/*` 公开包、执行参数以及 Playwright、Puppeteer、Electron、Sharp 二进制镜像）可使用仅对本次生效的已验证国内源；`ctx.stdioMcpLaunch` 复用同一镜像探测逻辑，并在缺少系统程序时为本地 `stdio` MCP 服务回退随包 Node、pnpm 与 Python 运行时。Host 会先检查本地简单依赖清单（`package.json`、`requirements.txt`、`pyproject.toml`），再用第一个包向镜像探测。镜像返回 404 的私有包、凭据、自定义源以及已有 Node 锁文件的项目沿用原命令。npm 新建的锁文件省略镜像地址。包管理器负责依赖检查、下载和缓存。安装时的网络故障会降低该镜像在后续调用中的优先级。
+简单或复合（`&&`、`;`、换行及跨段 `cd` 目录追踪）的 `pip install`、`python -m pip install`、`.venv/bin/pip install`、`uv pip install`、`uv add`、`uv sync`、`uv run --with`、`uv tool`、`uvx`、`uv python install`、`npm install`、`pnpm add`、`pnpm install`、`pnpm dlx`、`pnpx`、`bunx` 和 `npx` 命令（支持 `@scope/*` 公开包、全局 `-g` 安装、执行参数以及 Playwright、Puppeteer、Electron、Sharp 二进制镜像）可使用仅对本次生效的已验证国内源；`ctx.stdioMcpLaunch` 复用同一镜像探测逻辑，并在缺少系统程序时为本地 `stdio` MCP 服务回退随包 Node、pnpm 与 Python 运行时。未配置自定义源或令牌的匿名 Hugging Face（`hf`、`huggingface-cli` 及调用 Hugging Face Hub 的 Python 脚本）、Go（`go get`、`go mod`、`go install`、`go build`、`go test`）、Rust（`cargo` 稀疏索引源替换与 `rustup`）及 macOS Homebrew（`brew`）命令同样按次注入国内镜像环境变量。Host 会先检查本地简单依赖清单（`package.json`、requirements 清单、`pyproject.toml`），再用第一个包向镜像探测，独立运行器与 `stdio` MCP 启动不受项目锁文件限制。镜像返回 404 的私有包、注册表凭据、自定义源以及已有 Node 锁文件的项目级安装沿用原命令。npm 与 Cargo 新建的锁文件省略镜像地址。包管理器负责依赖检查、下载和缓存。安装时的网络故障会降低该镜像在后续调用中的优先级。
 
-对简单的 `curl`、`wget` 与 PowerShell `Invoke-WebRequest`（`iwr`）下载，Host 会匹配固定的公开文件，或向 GitHub 匿名查询 Release 附件的 SHA-256 和 Raw 文件的 Git 对象 ID，优先尝试 GH-Proxy 并在校验通过后交付本地验证字节。本地可写工作区内的匿名公开 `git clone https://github.com/<owner>/<repo>` 命令会先探测镜像，再注入单次免凭据的 `url.<mirror>.insteadOf=https://github.com/` 参数，使克隆后的 `.git/config` 仍保留规范 `github.com` 远程地址，私有仓库继续直连。未收录的源码包、查询参数、认证选项和自定义客户端配置沿用原连接。[固定的源码包](src/public-resources.ts)包括企业微信和腾讯会议的 ZIP 与 tar.gz 快照。上游技能服务仍会校验筛选后的文件。桌面端还通过 `ctx.publicGithub` 为插件管理、插件索引发现页及钉钉 CLI 发布包下载提供匿名公开 GitHub 镜像路由和受管 Git 环境，私有仓库、SSH 地址与带凭据请求继续直连。
+对简单或复合命令中的 `curl`、`wget` 与 PowerShell `Invoke-WebRequest`（`iwr`）下载，Host 会匹配固定的公开文件，或向 GitHub 匿名查询 Release 附件的 SHA-256 和 Raw 文件的 Git 对象 ID（当 `api.github.com` 网络层不可达时回退至双镜像交叉校验元数据），优先尝试多个已验证 GitHub 镜像并在校验通过后交付本地验证字节；写入明确文件的匿名公开 GitHub 分支与标签源码归档下载同样探测镜像池，对 404 私有仓库及管道执行脚本保持原命令不变。匿名公开 GitHub Git 读取操作（`clone`、`ls-remote`、`fetch`、`pull`、`checkout`、`sparse-checkout`、`submodule`）及引用公开 GitHub 仓库的运行器命令（如 `npx skills add`）会先按健康度探测镜像池，再注入单次免凭据的 `url.<mirror>.insteadOf=https://github.com/` 配置，使克隆后的 `.git/config` 仍保留规范 `github.com` 远程地址，私有仓库继续直连。查询参数、认证选项和自定义客户端配置沿用原连接。[固定的源码包](src/public-resources.ts)包括企业微信和腾讯会议的 ZIP 与 tar.gz 快照。上游技能服务仍会校验筛选后的文件。桌面端还通过 `ctx.publicGithub`、覆盖式 `http` `WebFetchProvider`、`ctx.localBinaryInstall`（从 npmmirror 下载并按 SHA-256 校验预置 `lark-cli`）及 `ctx.localTerminalEnv`（为交互式终端注入受管工具、随包运行时回退与非侵入镜像环境变量），在不改动用户本地配置文件的前提下加速 `web_fetch`（含仓库页、目录树、Blob 与 Raw 文件）、插件管理、插件索引发现页、飞书连接器、上游技能归档、钉钉 CLI 发布包下载与交互式终端会话。
 
 以下工具仅在单独加载插件并关闭 `shellOnly` 时可用。原生桌面配置不会注册这些额外的工具定义。
 

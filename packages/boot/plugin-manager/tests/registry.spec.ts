@@ -80,6 +80,13 @@ describe('registryPlan', () => {
     expect(registryPlan(undefined, { registry: MIRROR, fallbackRegistries: [MIRROR, CORP], resolved: OFFICIAL_NPM_REGISTRY }))
       .toEqual([MIRROR, CORP])
   })
+
+  it('recognizes legacy and domestic public mirrors in .npmrc so fallback to npmmirror remains active', () => {
+    const legacyTaobao = { ...shipped, resolved: 'https://registry.npm.taobao.org/' }
+    expect(registryPlan(undefined, legacyTaobao)).toEqual([null, MIRROR])
+    const tencent = { ...shipped, resolved: 'https://mirrors.cloud.tencent.com/npm/' }
+    expect(registryPlan(undefined, tencent)).toEqual([null, MIRROR])
+  })
 })
 
 describe('attributeFailure', () => {

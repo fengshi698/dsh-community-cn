@@ -32,6 +32,7 @@ export function communitySetup(smoke?: string): (ctx: Context) => void {
   if (fixture) process.env.DEEPSEEK_BASE_URL = 'http://127.0.0.1:' + String(fixture.port)
   return (ctx) => {
     if (fixture) ctx.provide('deepseekAuthBilling', Object.assign(() => 'api-key' as const, { fixture }))
+    ctx.provide('communityMirrorEnabled', true)
     const target = process.platform + '-' + process.arch
     if (target === 'darwin-arm64' || target === 'win32-x64') ctx.provide('communityToolTarget', target)
   }

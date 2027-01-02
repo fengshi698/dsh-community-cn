@@ -109,18 +109,22 @@ it('rejects a cancelled read with the cancellation reason instead of a network f
   await expect(fetchBody('https://a.example/x', 10, signal, { ...options, lifetime: disposed.signal })).rejects.toThrow('service disposed')
 })
 
-it('follows redirects within the origin only', async () => {
+it('follows redirects within the origin only unless an HTTPS CDN redirect host is allowlisted', async () => {
   serve({
     'https://a.example/old': () => new Response(null, { status: 301, headers: { location: '/new' } }),
     'https://a.example/new': () => new Response('moved'),
     'https://a.example/away': () => new Response(null, { status: 302, headers: { location: 'https://b.example/x' } }),
     'https://a.example/loop': () => new Response(null, { status: 302, headers: { location: '/loop' } }),
     'https://a.example/bare': () => new Response(null, { status: 302 }),
+    'https://registry.npmmirror.com/pkg/1.0.0/files/README.md': () =>
+      new Response(null, { status: 302, headers: { location: 'https://cdn.npmmirror.com/packages/pkg/1.0.0/files/README.md' } }),
+    'https://cdn.npmmirror.com/packages/pkg/1.0.0/files/README.md': () => new Response('# Mirrored README'),
   })
   expect(await fetchBody('https://a.example/old', 10, signal, options)).toEqual({ ok: true, bytes: Buffer.from('moved') })
   expect(await fetchBody('https://a.example/away', 10, signal, options)).toEqual({ ok: false, status: 302 })
   expect(await fetchBody('https://a.example/loop', 10, signal, options)).toEqual({ ok: false, status: 302 })
   expect(await fetchBody('https://a.example/bare', 10, signal, options)).toEqual({ ok: false, status: 302 })
+  expect(text(await npmFiles('pkg', '1.0.0', ['npmmirror'], options).read('README.md', 100, signal))).toBe('# Mirrored README')
 })
 
 it('reads npm files from the CDNs in order, trusting a 404 and asking the next CDN after a failure', async () => {

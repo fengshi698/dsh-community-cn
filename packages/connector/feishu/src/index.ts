@@ -50,7 +50,12 @@ export const Config: z<Config> = z.object({
  * @throws when `binDir` holds no executable `lark-cli`, or the packaged entry skill has no name or description.
  */
 export function apply(ctx: Context, config: Config): void {
-  const cli = new LarkCli(config.binDir, ctx.subprocess, ctx.logger)
+  const cli = new LarkCli(
+    config.binDir,
+    ctx.subprocess,
+    ctx.logger,
+    (exe, signal) => ctx.get('localBinaryInstall')?.(exe, signal) ?? Promise.resolve(false),
+  )
   let skill: FeishuSkillProvider
   ctx.skills.registerProvider((control) => {
     skill = new FeishuSkillProvider(ENTRY, () => cli.installed(), control.invalidate)

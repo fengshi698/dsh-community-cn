@@ -1,7 +1,7 @@
 /** Install an independently pinned, complete public Python wheel set in an approved workspace. */
 
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, realpath, rmdir } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, realpath } from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -15,7 +15,7 @@ import { publishDirectory, sameDirectory } from './publish-directory.ts'
 import { installWheels, selectWheels, verifyImports } from './python-process.ts'
 import { checkPythonTarget, targetChanged } from './python-target.ts'
 import type { Run } from './run.ts'
-import { missing, sameFile } from './store.ts'
+import { removeEmptyDirectory, sameFile, statIfPresent } from './store.ts'
 import type { Transport } from './transport.ts'
 
 /** Tool name shared by the Python installer and Session approval. */
@@ -56,20 +56,6 @@ function localPath(path: string): string {
     || /^(?:\.git|\.?git~\d+)$/iu.test(part)
     || /^(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:[. ]|$)/iu.test(part))) throw pathError()
   return parts.join(sep)
-}
-
-async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
-  return lstat(path, { bigint: true }).catch((cause: unknown) => {
-    if (missing(cause)) return undefined
-    throw cause
-  })
-}
-
-async function removeEmptyDirectory(path: string): Promise<void> {
-  await rmdir(path).catch((cause: unknown) => {
-    if (missing(cause) || (cause instanceof Error && 'code' in cause && (cause.code === 'ENOTEMPTY' || cause.code === 'EEXIST'))) return
-    throw cause
-  })
 }
 
 interface Directory {

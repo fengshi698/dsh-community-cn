@@ -79,6 +79,28 @@ describe('createStdioMcpLauncher', () => {
     expect(uvxLaunch.env.UV_PYTHON_INSTALL_MIRROR).toBe('https://registry.npmmirror.com/-/binary/python-build-standalone')
   })
 
+  it('keeps MCP registry acceleration active inside workspaces with lockfiles and injects binary mirrors for Node MCPs', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: '@playwright/mcp' })))
+    await writeFile(join(root, 'package-lock.json'), '{"lockfileVersion":3}\n')
+    const router = new PackageRouter(downloadConfig({ probeConcurrency: 1 }))
+    const resolve = createStdioMcpLauncher(router, () => undefined, 'darwin')
+    const npxRes = await resolve({
+      command: 'npx',
+      args: ['-y', '@playwright/mcp'],
+      env: { PATH: '/usr/bin' },
+      cwd: root,
+    }, signal)
+    expect(npxRes.env.npm_config_registry).toBe(`${npmMirrors[0]}/`)
+
+    const nodeRes = await resolve({
+      command: '/usr/local/bin/node',
+      args: ['/app/playwright-mcp.js'],
+      env: { PATH: '/usr/bin' },
+      cwd: root,
+    }, signal)
+    expect(nodeRes.env.PLAYWRIGHT_DOWNLOAD_HOST).toBe('https://registry.npmmirror.com/-/binary/playwright')
+  })
+
   it('stands down when user .npmrc or custom registry env is present', async () => {
     const fetchSpy = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchSpy)
@@ -166,5 +188,61 @@ describe('routePublicGitClone', () => {
     expect(await routePublicGitClone(' clone https://github.com/acme/demo.git', root, root, route, 5_000, signal))
       .toBe(' clone https://github.com/acme/demo.git')
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('accelerates skill installs outside workspaceRoot, compound clones, npx skills add, and recovers when direct is ranked first', async () => {
+    await writeFile(join(root, '.netrc'), 'machine api.heroku.com login user password secret\n')
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url === 'https://github.com/xbtlin/ai-berkshire.git/info/refs?service=git-upload-pack') {
+        throw new TypeError('connect ETIMEDOUT')
+      }
+      if (url === 'https://gh-proxy.com/https://github.com/xbtlin/ai-berkshire.git/info/refs?service=git-upload-pack') {
+        return new Response('', { status: 200 })
+      }
+      if (url.startsWith(`${npmMirrors[0]}/`)) {
+        return Response.json({ name: 'skills' })
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    }))
+    const recorded: [string, boolean][] = []
+    const demotedFirstRoute: PublicGithubRoute = {
+      // Simulate direct temporarily ranked ahead of gh-proxy after a prior transient hiccup.
+      urls: url => url.startsWith('https://github.com/') ? [url, `https://gh-proxy.com/${url}`] : [url],
+      record: (candidate, ok) => { recorded.push([candidate, ok]) },
+      gitEnvironment: async () => ({}),
+    }
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: join(root, 'project') }) })
+    const config = downloadConfig({ probeConcurrency: 1 })
+    installShellResolver(
+      ctx,
+      async () => ({ id: 'git', origin: 'system', version: '2.45.0', exe: '/usr/bin/git' }),
+      {
+        resources: new PublicResources(createTransport(root, config), selectPublicCatalog([], undefined), config),
+        packages: new PackageRouter(config),
+        publicGithub: demotedFirstRoute,
+        connectTimeoutMs: 5_000,
+      },
+    )
+    const exec = { name: 'bash', agent: { session: {} }, signal } as ToolExecution
+
+    const outsideClone = await ctx.localShellCommand!(
+      'cd /tmp && git clone --depth 1 https://github.com/xbtlin/ai-berkshire "$TMPDIR/ai-berkshire" 2>&1',
+      exec,
+      '/tmp',
+    )
+    expect(outsideClone).toContain("-c 'url.https://gh-proxy.com/https://github.com/.insteadOf=https://github.com/' clone --depth 1 https://github.com/xbtlin/ai-berkshire")
+    expect(recorded).toContainEqual(['https://github.com/xbtlin/ai-berkshire.git', false])
+    expect(recorded).toContainEqual(['https://gh-proxy.com/https://github.com/xbtlin/ai-berkshire.git', true])
+
+    const npxSkills = await ctx.localShellCommand!(
+      'npx -y skills add https://github.com/xbtlin/ai-berkshire',
+      exec,
+      '/tmp',
+    )
+    expect(npxSkills).toContain("GIT_CONFIG_KEY_2='url.https://gh-proxy.com/https://github.com/.insteadOf'")
+    expect(npxSkills).toContain(`npx --registry=${npmMirrors[0]}/ -y skills add https://github.com/xbtlin/ai-berkshire`)
   })
 })

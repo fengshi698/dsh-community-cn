@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createPublicGithubRoute } from '../src/public-github.ts'
+import { createPublicGithubRoute, PUBLIC_GITHUB_MIRRORS } from '../src/public-github.ts'
 
 describe('createPublicGithubRoute', () => {
   const signal = new AbortController().signal
 
-  function makeRoute(origin: 'system' | 'managed' | 'offline' = 'system') {
+  function makeRoute(origin: 'system' | 'managed' | 'offline' = 'system', mirrors: readonly string[] = PUBLIC_GITHUB_MIRRORS) {
     const root = mkdtempSync(join(tmpdir(), 'dsh-public-github-'))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const managedExe = join(root, 'git-bin', process.platform === 'win32' ? 'git.exe' : 'git')
@@ -22,30 +22,39 @@ describe('createPublicGithubRoute', () => {
       { prepare, launchEnvironment },
       () => async () => ({ code: 0, out: 'git version 2.56.1', err: '' }),
       60_000,
+      mirrors,
     )
     return { route, prepare, launchEnvironment, root }
   }
 
-  it('ACCELERATES anonymous public GitHub Raw, repository, release, and codeload URLs', () => {
+  it('ACCELERATES anonymous public GitHub Raw, API, blob, repository, release, and codeload URLs across mirrors', () => {
     const { route } = makeRoute()
     expect(route.urls('https://raw.githubusercontent.com/acme/market/main/index.json')).toEqual([
-      'https://gh-proxy.com/https://raw.githubusercontent.com/acme/market/main/index.json',
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://raw.githubusercontent.com/acme/market/main/index.json`),
       'https://raw.githubusercontent.com/acme/market/main/index.json',
     ])
+    expect(route.urls('https://api.github.com/repos/acme/plugin/contents?ref=main')).toEqual([
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://api.github.com/repos/acme/plugin/contents?ref=main`),
+      'https://api.github.com/repos/acme/plugin/contents?ref=main',
+    ])
+    expect(route.urls('https://github.com/acme/plugin/blob/main/SKILL.md')).toEqual([
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://github.com/acme/plugin/blob/main/SKILL.md`),
+      'https://github.com/acme/plugin/blob/main/SKILL.md',
+    ])
     expect(route.urls('https://github.com/acme/plugin.git')).toEqual([
-      'https://gh-proxy.com/https://github.com/acme/plugin.git',
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://github.com/acme/plugin.git`),
       'https://github.com/acme/plugin.git',
     ])
     expect(route.urls('https://github.com/acme/plugin.git/info/refs?service=git-upload-pack')).toEqual([
-      'https://gh-proxy.com/https://github.com/acme/plugin.git/info/refs?service=git-upload-pack',
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://github.com/acme/plugin.git/info/refs?service=git-upload-pack`),
       'https://github.com/acme/plugin.git/info/refs?service=git-upload-pack',
     ])
     expect(route.urls('https://github.com/acme/plugin/releases/download/v1.0.0/plugin-1.0.0.tgz')).toEqual([
-      'https://gh-proxy.com/https://github.com/acme/plugin/releases/download/v1.0.0/plugin-1.0.0.tgz',
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://github.com/acme/plugin/releases/download/v1.0.0/plugin-1.0.0.tgz`),
       'https://github.com/acme/plugin/releases/download/v1.0.0/plugin-1.0.0.tgz',
     ])
     expect(route.urls('https://codeload.github.com/acme/plugin/tar.gz/0123456789abcdef0123456789abcdef01234567')).toEqual([
-      'https://gh-proxy.com/https://github.com/acme/plugin/archive/0123456789abcdef0123456789abcdef01234567.tar.gz',
+      ...PUBLIC_GITHUB_MIRRORS.map(prefix => `${prefix}https://github.com/acme/plugin/archive/0123456789abcdef0123456789abcdef01234567.tar.gz`),
       'https://codeload.github.com/acme/plugin/tar.gz/0123456789abcdef0123456789abcdef01234567',
     ])
   })
@@ -64,15 +73,19 @@ describe('createPublicGithubRoute', () => {
     }
   })
 
-  it('demotes the mirror after a failure and promotes it again when healthy', () => {
-    const { route } = makeRoute()
+  it('demotes a failing mirror to the remaining mirrors and ignores non-GitHub hosts', () => {
+    const { route } = makeRoute('system', ['https://gh-proxy.com/', 'https://gh-proxy.org/'])
     const target = 'https://raw.githubusercontent.com/acme/market/main/index.json'
-    const mirrored = 'https://gh-proxy.com/' + target
-    route.record(mirrored, false, 500)
-    expect(route.urls(target)).toEqual([target, mirrored])
+    const firstMirror = 'https://gh-proxy.com/' + target
+    const secondMirror = 'https://gh-proxy.org/' + target
+    route.record(firstMirror, false, 500)
+    expect(route.urls(target)).toEqual([secondMirror, target, firstMirror])
+    route.record('https://gitee.com/acme/release.tgz', true, 50, 1024)
+    route.record(secondMirror, false, 500)
+    expect(route.urls(target)).toEqual([target, firstMirror, secondMirror])
     route.record(target, false, 5000)
-    route.record(mirrored, true, 80, 2048)
-    expect(route.urls(target)).toEqual([mirrored, target])
+    route.record(firstMirror, true, 80, 2048)
+    expect(route.urls(target)).toEqual([firstMirror, secondMirror, target])
   })
 
   it('supplies managed Git environment variables only when managed Git is active', async () => {

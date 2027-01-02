@@ -95,7 +95,7 @@ export function parseInstallSpec(raw: string): ParsedInstallSpec {
 /** A full SHA-1 commit name, as a fragment parameter of a Git spec. */
 const FULL_COMMIT = /^[0-9a-f]{40}$/i
 
-const MIRRORED_GITHUB_PREFIX = /^((?:git\+)?)(https:\/\/gh-proxy\.com\/)(https:\/\/github\.com\/)/i
+const MIRRORED_GITHUB_PREFIX = /^((?:git\+)?)(https:\/\/[a-z0-9.-]+\/(?:[a-z0-9_-]+\/)*)(https:\/\/github\.com\/)/iu
 const GITHUB_REPO_SEGMENT = /^[\w.-]+$/u
 
 /**

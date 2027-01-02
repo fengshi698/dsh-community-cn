@@ -35,7 +35,7 @@ import { officialBundleInstallTarget } from './official-install-target.ts'
 import {
   anonymousGithubTarget, dependencySpec, InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type ParsedInstallSpec,
 } from './install-spec.ts'
-import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from './registry.ts'
+import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, registryPlan } from './registry.ts'
 import { flatten, writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { PluginManagerError, readProfileState } from './error.ts'
@@ -373,6 +373,7 @@ export class PluginManager extends TypertRemoteService {
   private readonly versionListLimit: number
   private readonly versionLookupConcurrency: number
   private readonly configuredRegistries: Omit<PluginRegistries, 'resolved'>
+  private readonly explicitDetailSources: boolean
   private readonly ownerContext: Context
   private readonly abort = new AbortController()
   /** Installations by request id, from their call until it settles. */
@@ -405,6 +406,7 @@ export class PluginManager extends TypertRemoteService {
       registry: config.registry === undefined ? null : normalizeRegistry(config.registry),
       fallbackRegistries: (config as Required<Config>).fallbackRegistries.map(normalizeRegistry),
     }
+    this.explicitDetailSources = config.detailNpmFileSources !== undefined
     const required = config as Required<Config>
     this.detail = {
       profile: this.profile, maxDocumentBytes: required.detailMaxBytes, maxImageBytes: required.detailImageMaxBytes,
@@ -444,7 +446,7 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   async readBundleDetail(name: string, language: string, options?: { npmFileSources?: NpmFileSource[] }): Promise<BundleDetail> {
-    return await readBundleDocument(await this.listedBundle(name), language, options?.npmFileSources ?? [], this.detail)
+    return await readBundleDocument(await this.listedBundle(name), language, options?.npmFileSources ?? [], this.detailOptions())
   }
 
   private async listedBundle(name: string): Promise<BundleInfo> {
@@ -464,7 +466,8 @@ export class PluginManager extends TypertRemoteService {
     const cache = 'no-store'
     if (bundle === null || document === null || path === null) return detailImageResponse('invalid', cache)
     try {
-      const image = await readBundleImage(await this.listedBundle(bundle), document, path, params.get('sources')?.split(',') ?? [], this.detail)
+      const sources = params.get('sources')?.split(',') ?? []
+      const image = await readBundleImage(await this.listedBundle(bundle), document, path, sources, this.detailOptions())
       return detailImageResponse(image, cache)
     } catch (error) {
       const failure = remoteErrorOf(error)
@@ -669,11 +672,22 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   async registries(): Promise<PluginRegistries> {
+    const resolved = await readProfileRegistry(this.profile.dir, {
+      ...this.profile.packageManager ?? { command: this.pnpmCommand }, timeoutMs: this.inspectTimeoutMs,
+    })
+    const normalizedResolved = resolved === null ? null : normalizeRegistry(resolved)
+    if (this.configuredRegistries.registry === null && this.isCommunityMirrorActive() && normalizedResolved === OFFICIAL_NPM_REGISTRY) {
+      const fallbacks = [
+        OFFICIAL_NPM_REGISTRY,
+        ...this.configuredRegistries.fallbackRegistries.filter(
+          item => item !== NPMMIRROR_REGISTRY && item !== OFFICIAL_NPM_REGISTRY,
+        ),
+      ]
+      return { registry: NPMMIRROR_REGISTRY, fallbackRegistries: fallbacks, resolved }
+    }
     return {
       ...this.configuredRegistries, fallbackRegistries: [...this.configuredRegistries.fallbackRegistries],
-      resolved: await readProfileRegistry(this.profile.dir, {
-        ...this.profile.packageManager ?? { command: this.pnpmCommand }, timeoutMs: this.inspectTimeoutMs,
-      }),
+      resolved,
     }
   }
 
@@ -906,13 +920,32 @@ export class PluginManager extends TypertRemoteService {
     return { spec, registry: this.registryFor(name, options?.registry), saveExact: false }
   }
 
-  private async gitOperationEnv(signal: AbortSignal, publicGithub: PublicGithubRoute | undefined): Promise<{
+  private detailOptions(): BundleDetailOptions {
+    if (!this.explicitDetailSources && this.isCommunityMirrorActive()) {
+      return { ...this.detail, npmFileSources: ['npmmirror', 'jsdelivr', 'unpkg'] }
+    }
+    return this.detail
+  }
+
+  private isCommunityMirrorActive(): boolean {
+    return Boolean(this.ownerContext.get('communityMirrorEnabled')) || this.ownerContext.get('publicGithub') !== undefined
+  }
+
+  private async gitOperationEnv(
+    signal: AbortSignal,
+    publicGithub: PublicGithubRoute | undefined,
+    includeMirrorInsteadOf = false,
+  ): Promise<{
     readonly merged?: Readonly<Record<string, string>>
     readonly extra?: Readonly<Record<string, string>>
   }> {
     const base = this.profile.packageManager?.env
     if (publicGithub === undefined) return base === undefined ? {} : { merged: base }
-    const extra = await publicGithub.gitEnvironment(signal)
+    const managedGit = await publicGithub.gitEnvironment(signal)
+    const mirrorGit = includeMirrorInsteadOf && publicGithub.gitMirrorEnvironment
+      ? await publicGithub.gitMirrorEnvironment(signal)
+      : {}
+    const extra = { ...managedGit, ...mirrorGit }
     if (Object.keys(extra).length === 0) return base === undefined ? {} : { merged: base }
     return { merged: { ...base, ...extra }, extra }
   }
@@ -960,7 +993,10 @@ export class PluginManager extends TypertRemoteService {
         }
         return {}
       }
-      if (failure.kind === 'network' || failure.kind === 'timeout') {
+      const isMirror = candidate !== target.repoUrl
+      const gatewayFaultPattern = /returned error: (?:403|429|5\d\d)|does not appear to be a git repository/iu
+      const isMirrorGatewayFault = isMirror && gatewayFaultPattern.test(failure.output)
+      if (failure.kind === 'network' || failure.kind === 'timeout' || isMirrorGatewayFault) {
         publicGithub.record(candidate, false, elapsed)
         lastFailure = failure
         continue
@@ -1154,7 +1190,9 @@ export class PluginManager extends TypertRemoteService {
         const parsed = parsedForRegistry(spec)
         const signal = AbortSignal.any([this.abort.signal, control.abort.signal])
         const publicGithub = this.ownerContext.get('publicGithub')
-        const gitEnv = parsed.kind === 'git' ? await this.gitOperationEnv(signal, publicGithub) : {}
+        const gitEnv = parsed.kind === 'git' || publicGithub !== undefined
+          ? await this.gitOperationEnv(signal, publicGithub, parsed.kind === 'registry')
+          : {}
         const probed = await this.probeGithubCandidates(parsed, signal, gitEnv.merged, publicGithub)
         const connectionFailure = probed.failure
         if (stopped()) throw new InstallCancelledError()
@@ -1190,10 +1228,10 @@ export class PluginManager extends TypertRemoteService {
         } else if (publicGithub !== undefined) {
           const tarballTarget = anonymousGithubTarget(parsed)
           if (tarballTarget?.kind === 'tarball') {
-            const first = publicGithub.urls(tarballTarget.tarballUrl)[0]
-            if (first !== undefined && first !== tarballTarget.tarballUrl) {
-              activeSpec = first
-              mirrorCandidate = first
+            const firstMirror = publicGithub.urls(tarballTarget.tarballUrl).find(url => url !== tarballTarget.tarballUrl)
+            if (firstMirror !== undefined) {
+              activeSpec = firstMirror
+              mirrorCandidate = firstMirror
             }
           }
         }

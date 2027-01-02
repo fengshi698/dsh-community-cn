@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Also declares `Context.profileContext`, the launcher-provided profile that owns a plugin's downloads.
-import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
+import type { ProfileContext, PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import { dshCachePath } from '@deepseek-ai/dsh-home-paths'
 import { BUNDLED_SKILL_RANK, isSkillName } from '@deepseek-ai/dsh-skill'
 import type { SkillCandidate, SkillDefinition, SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill'
@@ -78,7 +78,8 @@ export default class UpstreamSkills extends Service {
     let provider!: UpstreamSkillProvider
     const withdraw = caller.skills.registerProvider((control) => {
       provider = new UpstreamSkillProvider(registration, this.config, control, caller.logger, caller.get('profileContext'),
-        (url, signal) => caller.get('publicArchive')?.(url, signal))
+        (url, signal) => caller.get('publicArchive')?.(url, signal),
+        () => caller.get('publicGithub'))
       return provider
     })
     provider.start()
@@ -126,6 +127,7 @@ class UpstreamSkillProvider implements SkillProvider {
     private readonly logger: Context['logger'],
     profile: ProfileContext | undefined,
     private readonly cached: (url: string, signal: AbortSignal) => Promise<string | undefined> | undefined,
+    private readonly publicGithub?: () => PublicGithubRoute | undefined,
   ) {
     this.name = options.name
     const { skillsDir } = options
@@ -254,7 +256,7 @@ class UpstreamSkillProvider implements SkillProvider {
     const { skillsUrls, skillsTimeoutMs } = this.config
     const files = await downloadSkillSet(this.options.set, skillsUrls, skillsTimeoutMs, signal, (message, error) => {
       this.logger.warn(`${this.name}: ${message}`, error)
-    }, this.cached)
+    }, this.cached, this.publicGithub)
     const staging = join(dirname(this.directory), `.${basename(this.directory)}-${randomUUID()}`)
     await mkdir(staging, { recursive: true })
     try {

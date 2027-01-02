@@ -157,19 +157,25 @@ it.each([
   expect(await router.route('npm i lodash', cwd, root, signal)).toContain(npmMirrors[0])
 })
 
-it('checks all entries before probing a project and leaves unpublished or private manifests untouched', async () => {
+it('checks all entries before probing a project and accelerates private:true app manifests while skipping local specs', async () => {
   const manifest = join(cwd, 'package.json')
   const requirements = join(cwd, 'requirements.txt')
-  await writeFile(manifest, JSON.stringify({ private: true, dependencies: { lodash: '^4.0.0' } }))
+  await writeFile(manifest, JSON.stringify({ dependencies: { local: 'file:../local' } }))
   await writeFile(requirements, 'idna==3.10\n--extra-index-url https://private.example\n')
   expect(await route('npm install')).toBe('npm install')
   expect(await route('pip install -r requirements.txt')).toBe('pip install -r requirements.txt')
   expect(get).not.toHaveBeenCalled()
-  await writeFile(manifest, JSON.stringify({ dependencies: { lodash: '^4.0.0' } }))
+  await writeFile(manifest, JSON.stringify({ private: true, dependencies: { lodash: '^4.0.0' } }))
   await writeFile(requirements, 'idna==3.10\n# project\n')
   expect(await route('pnpm install')).toContain('--registry=')
   expect(await route('pip install -r requirements.txt')).toContain('--index-url=')
   expect(get.mock.calls.map(([url]) => url)).toEqual([npmMirrors[0] + '/lodash', pythonMirrors[0] + '/simple/idna/'])
+
+  // Standalone npx/global and virtualenv pip calls succeed even when a lockfile is present.
+  await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
+  expect(await route('npx -y prettier --version')).toContain(`--registry=${npmMirrors[0]}/`)
+  expect(await route('npm i -g typescript')).toContain(`--registry=${npmMirrors[0]}/`)
+  expect(await route('.venv/bin/pip install --break-system-packages requests')).toContain(`--index-url=${pythonMirrors[0]}/simple/`)
 })
 
 it('defers to user, environment, and project configuration without a network request', async () => {

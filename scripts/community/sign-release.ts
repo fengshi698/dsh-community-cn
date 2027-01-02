@@ -24,7 +24,8 @@ export async function signRelease(
   const source = communitySources.get(appId + '/' + target)
   if (!identity || identity.channel !== channel || !source || source.keyId !== keyId
     || !source.publicKey.equals(createPublicKey(privateKey))
-    || !communityArtifactURL(url, target, source.feed) || !file.endsWith(target === 'darwin-arm64' ? '.zip' : '.exe')) {
+    || !communityArtifactURL(url, target, source.feed, source.allowedOrigins)
+    || !file.endsWith(target === 'darwin-arm64' ? '.zip' : '.exe')) {
     throw new Error('Unknown community update source, target or signing key')
   }
   const inspected = await inspectRelease(file)

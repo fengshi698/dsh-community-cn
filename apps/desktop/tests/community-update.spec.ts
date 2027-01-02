@@ -298,3 +298,47 @@ it('does not replace trusted metadata with a cancelled refresh', async () => {
   await refreshCatalog(home, target, controller.signal)
   expect(activeCatalog(home, target).revision).toBe(builtinCatalogs[target].revision)
 })
+
+it('supports fallbackFeeds and approved HTTPS CDN redirect origins while still blocking unapproved origins', async () => {
+  const cdnSource: CommunitySource = {
+    ...source,
+    fallbackFeeds: ['https://cdn.updates.example/preview.json'],
+    allowedOrigins: ['https://cdn.updates.example'],
+  }
+  const cdnUrl = 'https://cdn.updates.example/setup.exe'
+  const f = await fixture(cdnSource)
+  const proof = vi.spyOn(f.policy, 'verifyPublisher').mockResolvedValue(true)
+  const signedOnCdn = await signFixture(f.file, { ...metadata, url: cdnUrl }, Date.now() + 60_000, 'fixture', privateKey)
+
+  f.request
+    .mockRejectedValueOnce(new Error('primary feed unreachable'))
+    .mockResolvedValueOnce(Response.json(signedOnCdn))
+
+  expect(await f.coordinator.check()).toEqual({ phase: 'available', version })
+  expect(f.request).toHaveBeenCalledTimes(2)
+  expect(await f.coordinator.download(version)).toEqual({ phase: 'ready', version })
+  expect(proof).toHaveBeenCalledOnce()
+
+  // Approved CDN redirect origin succeeds on redirect, whereas foreign origin still aborts immediately.
+  const allowedOrigins = f.policy.approvedRedirectOrigins!
+  expect(allowedOrigins.has('https://cdn.updates.example')).toBe(true)
+  const executor = new DesktopUpdateHttpExecutor(1000, undefined, false, allowedOrigins)
+  const dest = join(await directory(), 'setup.exe')
+  const requests = vi.spyOn(executor, 'createRequest')
+  requests.mockImplementation((options, receive) => {
+    const request = Object.assign(new EventEmitter(), {
+      abort() { request.emit('abort') },
+      end() {
+        if (options.hostname === 'updates.example') {
+          request.emit('redirect', 302, 'GET', 'https://unapproved-cdn.example/setup.exe')
+          return
+        }
+        receive({ statusCode: 200, headers: {} })
+      },
+    })
+    return request as object as ClientRequest
+  })
+  await expect(executor.download(new URL(metadata.url), dest, { cancellationToken: new CancellationToken() }))
+    .rejects.toThrow(/unapproved origin/u)
+  expect(requests).toHaveBeenCalledOnce()
+})

@@ -1,6 +1,8 @@
+- id: web-fetch-http
+  disabled: !!js "ctx.get('profileContext')?.name === 'desktop' && Boolean(ctx.get('communityMirrorEnabled') || ctx.get('communityToolTarget'))"
 - insert:
     - id: community-managed-tools
       name: ./lib/index.js
-      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop' || !ctx.get('communityToolTarget')"
+      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop' || (!ctx.get('communityMirrorEnabled') && !ctx.get('communityToolTarget'))"
       config:
         shellOnly: true

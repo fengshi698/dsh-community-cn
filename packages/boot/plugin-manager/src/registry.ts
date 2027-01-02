@@ -16,6 +16,18 @@ export const OFFICIAL_NPM_REGISTRY = 'https://registry.npmjs.org/'
 /** Public npmmirror URL shared by the fallback configuration and public-registry comparison. */
 export const NPMMIRROR_REGISTRY = 'https://registry.npmmirror.com/'
 
+/** Well-known public npm mirror registries treated as public (eligible for fallback) when configured in user `.npmrc`. */
+const KNOWN_PUBLIC_NPM_REGISTRIES: ReadonlySet<string> = new Set([
+  OFFICIAL_NPM_REGISTRY,
+  NPMMIRROR_REGISTRY,
+  'https://registry.npm.taobao.org/',
+  'https://mirrors.cloud.tencent.com/npm/',
+  'https://repo.huaweicloud.com/repository/npm/',
+  'https://npmreg.proxy.ustclug.org/',
+  'https://mirrors.ustc.edu.cn/npm/',
+  'https://mirrors.tuna.tsinghua.edu.cn/npm/',
+])
+
 /** An http(s) URL, as pnpm's `--registry` takes it. */
 export const REGISTRY_URL = /^https?:\/\/\S+$/
 
@@ -54,7 +66,7 @@ export function normalizeRegistry(url: string): string {
 export function registryPlan(requested: Registry | undefined, configured: PluginRegistries): Registry[] {
   const own = configured.resolved === null ? null : normalizeRegistry(configured.resolved)
   const fallbacks = configured.fallbackRegistries.map(normalizeRegistry)
-  const ownIsPublic = own !== null && (own === OFFICIAL_NPM_REGISTRY || fallbacks.includes(own))
+  const ownIsPublic = own !== null && (KNOWN_PUBLIC_NPM_REGISTRIES.has(own) || fallbacks.includes(own))
   // What a registry is compared as: pnpm's own registry stands for the URL it names, once that is known.
   const keyOf = (registry: Registry): string | null => registry === null ? own : normalizeRegistry(registry)
   const known: Registry[] = []

@@ -44,6 +44,7 @@ export class LarkCli {
     binDir: string | undefined,
     private readonly subprocess: SubprocessRuntime,
     private readonly logger: Context['logger'],
+    private readonly prepareBinary?: (executable: string, signal: AbortSignal) => Promise<boolean>,
   ) {
     if (binDir === undefined) {
       const root = dirname(fileURLToPath(import.meta.resolve('@larksuite/cli/package.json')))
@@ -87,6 +88,14 @@ export class LarkCli {
   private async download(signal: AbortSignal): Promise<void> {
     const { installer } = this
     if (installer === undefined) throw this.notExecutable()
+    if (this.prepareBinary !== undefined) {
+      const staged = await this.prepareBinary(this.executable, signal).catch((error: unknown) => {
+        signal.throwIfAborted()
+        this.logger.debug('feishu: mirror pre-stage unavailable, falling back to package installer', error)
+        return false
+      })
+      if (staged && this.installed()) return
+    }
     const handle = this.subprocess.spawn({
       argv: [process.execPath, installer], cwd: homedir(),
       // Under `pnpm exec` the script downloads only with this set, as the package's own launcher sets it.

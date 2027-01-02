@@ -130,3 +130,32 @@ it('falls back to direct GitHub when the mirror fails or when a private reposito
   expect(recorded).toEqual([])
   expect(pnpmArgs[0]?.[1]).toBe(`github:acme/dsh-demo#${COMMIT}`)
 })
+
+it('prioritizes npmmirror before official npmjs in community mode and injects gitMirrorEnvironment for registry installs', async () => {
+  const route: PublicGithubRoute = {
+    urls: url => [url],
+    record: () => {},
+    gitEnvironment: async () => ({}),
+    gitMirrorEnvironment: async () => ({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'url.https://gh-proxy.com/https://github.com/.insteadOf',
+      GIT_CONFIG_VALUE_0: 'https://github.com/',
+    }),
+  }
+  const { dir, manager } = await createManager(route)
+  vi.spyOn(operations, 'readProfileRegistry').mockResolvedValue('https://registry.npmjs.org/')
+  const regs = await manager.registries()
+  expect(regs.registry).toBe('https://registry.npmmirror.com/')
+  expect(regs.fallbackRegistries).toContain('https://registry.npmjs.org/')
+
+  const capturedEnvs: (Readonly<Record<string, string>> | undefined)[] = []
+  vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, _args, opts) => {
+    capturedEnvs.push(opts.env)
+    writeInstalledBundle(dir, 'dsh-reg-plugin', '^1.0.0')
+    return { exitCode: 0, output: 'Done', truncated: false, logPath: join(dir, 'pnpm.log') }
+  })
+
+  const installed = await manager.installBundle('dsh-reg-plugin', { enabled: false })
+  expect(installed.application).not.toBe('failed')
+  expect(capturedEnvs[0]?.GIT_CONFIG_COUNT).toBe('1')
+})

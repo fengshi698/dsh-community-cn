@@ -9,7 +9,7 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { PublicCatalog, PublicFileRecord, PublicMirrorTemplate } from './catalog.ts'
 import { preserveSourceMark } from './source-mark.ts'
-import { missing, readPinned, sameFile } from './store.ts'
+import { readPinned, sameFile, statIfPresent } from './store.ts'
 import type { Download, Transport } from './transport.ts'
 import type { Source } from './types.ts'
 
@@ -79,13 +79,6 @@ function relativePath(request: string): string {
   if (parts.some(part => !part || /[\u0000-\u001f\u007f:"<>|?*]|[. ]$/u.test(part)
     || /^(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:[. ]|$)/iu.test(part))) throw pathError()
   return parts.join(sep)
-}
-
-async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
-  return lstat(path, { bigint: true }).catch((cause: unknown) => {
-    if (missing(cause)) return undefined
-    throw cause
-  })
 }
 
 function sameIdentity(saved: BigIntStats, current: BigIntStats | undefined): boolean {

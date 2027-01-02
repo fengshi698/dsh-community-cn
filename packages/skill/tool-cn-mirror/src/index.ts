@@ -5,33 +5,47 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-app-boot'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { defineTool, ToolContextUnavailableError, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { LOCAL_FETCH_PROVIDER_ID } from '@deepseek-ai/dsh-web-fetch-http'
 import Schema from '@deepseek-ai/schemastery'
 import { enabledTools } from './capabilities.ts'
-import { activeCatalog, refreshCatalog, publicFileConfig, publicMirrorConfig, selectPublicCatalog, toolId, type PublicFileRecord } from './catalog.ts'
+import {
+  activeCatalog,
+  refreshCatalog,
+  publicFileConfig,
+  publicMirrorConfig,
+  selectPublicCatalog,
+  toolId,
+  type PublicFileRecord,
+} from './catalog.ts'
 import { doctorTool } from './diagnostic.ts'
+import { EcosystemRouter } from './ecosystems.ts'
 import { createStage, stageConfig, type StageConfig } from './extract.ts'
 import { createPublicCloner, githubCloneTool } from './git.ts'
 import { createPublicFileSaver, githubDownloadTool } from './github-download.ts'
 import { installHooks, prepareName } from './hooks.ts'
+import { createLocalBinaryInstaller } from './lark-cli.ts'
 import { lockedFileConfig, selectLockedFiles, type LockedFile } from './locked-files.ts'
 import { createNodeInstaller, npmInstallName, npmInstallTool } from './node.ts'
 import { createStdioMcpLauncher } from './mcp.ts'
 import { npmFileConfig, selectNpmFiles } from './npm-lock.ts'
 import { createPythonInstaller, pipInstallTool } from './python.ts'
 import { PackageRouter } from './packages.ts'
-import { createPublicGithubRoute } from './public-github.ts'
+import { createPublicGithubRoute, PUBLIC_GITHUB_MIRRORS } from './public-github.ts'
 import { PublicResources } from './public-resources.ts'
-import { createToolStore } from './prepare.ts'
+import { createToolStore, type ToolStore } from './prepare.ts'
 import { installShellResolver } from './shell.ts'
 import { invocation } from './resolve.ts'
 import { bindSessionRun, runConfig, type RunConfig } from './run.ts'
-import type { Envelope, NpmFile, Progress, Target, ToolId } from './types.ts'
+import { createLocalTerminalEnv } from './terminal.ts'
+import type { Envelope, NpmFile, Progress, Ready, Target, ToolId } from './types.ts'
 import { createTransport, downloadConfig, type DownloadConfig } from './transport.ts'
 import { createVideoCompressor, videoConfig, videoName, type VideoConfig } from './video.ts'
+import { CommunityHttpFetchProvider } from './web-fetch.ts'
 
 export type { Asset, Catalog, Envelope, Progress, Ready, Source, Target, ToolId } from './types.ts'
 export type { Download, DownloadConfig, Transport } from './transport.ts'
-export { createPublicGithubRoute } from './public-github.ts'
+export { createPublicGithubRoute, PUBLIC_GITHUB_MIRRORS } from './public-github.ts'
+export { CommunityHttpFetchProvider } from './web-fetch.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -89,37 +103,71 @@ export function apply(ctx: Context, config: Config): void {
   const profile = ctx.get('profileContext')
   if (profile?.name !== 'desktop') return
   const target = ctx.get('communityToolTarget')
-  if (!target || enabledTools(target).length === 0) return
+  const hasBinaryTarget = Boolean(target && enabledTools(target).length > 0)
+  if (!hasBinaryTarget && !ctx.get('communityMirrorEnabled')) return
+
   const transport = createTransport(join(profile.home, 'tool-downloads'), config.download)
-  const catalog = activeCatalog(profile.home, target)
-  ctx.effect(() => {
-    const controller = new AbortController()
-    const refresh = refreshCatalog(profile.home, target, controller.signal)
-    return async () => { controller.abort(); await refresh }
-  }, 'community tool catalog refresh')
-  const store = createToolStore({ home: profile.home, target, catalog, stage: createStage(config.stage), transport })
-  ctx.effect(() => () => store.close(), 'community managed tool store')
-  const sessionRun = bindSessionRun(ctx, config.run, exe => store.isApprovedExecutable(exe), store.launchEnvironment)
-  const prepare = (id: ToolId, exec: ToolExecution, notify: (progress: Progress) => void = () => undefined) => {
+  let store: ToolStore | undefined
+  let sessionRun: ReturnType<typeof bindSessionRun> | undefined
+  if (hasBinaryTarget && target) {
+    const catalog = activeCatalog(profile.home, target)
+    ctx.effect(() => {
+      const controller = new AbortController()
+      const refresh = refreshCatalog(profile.home, target, controller.signal)
+      return async () => { controller.abort(); await refresh }
+    }, 'community tool catalog refresh')
+    const activeStore = createToolStore({ home: profile.home, target, catalog, stage: createStage(config.stage), transport })
+    store = activeStore
+    ctx.effect(() => () => activeStore.close(), 'community managed tool store')
+    sessionRun = bindSessionRun(ctx, config.run, exe => activeStore.isApprovedExecutable(exe), activeStore.launchEnvironment)
+  }
+
+  const prepare = (id: ToolId, exec: ToolExecution, notify: (progress: Progress) => void = () => undefined): Promise<Ready> => {
+    if (!store || !sessionRun) {
+      return Promise.reject(new HarnessError(`No managed binary catalog for ${id} on this platform.`, 'MANAGED_TOOL_UNAVAILABLE'))
+    }
     return store.prepare({ id, signal: exec.signal, notify }, sessionRun(exec))
   }
+
   const github = selectPublicCatalog(config.publicFiles, config.publicMirrorManifest ?? undefined)
-  const publicGithub = createPublicGithubRoute(store, signal => sessionRun({ signal }), config.download.healthWindowMs)
+  const publicGithub = createPublicGithubRoute(
+    store,
+    sessionRun ? (signal => sessionRun({ signal })) : undefined,
+    config.download.healthWindowMs,
+  )
   const packageRouter = new PackageRouter(config.download)
+  const ecosystemRouter = new EcosystemRouter(config.download)
   ctx.provide('publicGithub', publicGithub)
   ctx.provide('stdioMcpLaunch', createStdioMcpLauncher(packageRouter, () => ctx.get('workspaceRuntime')))
-  if (config.shellOnly) {
-    const resources = new PublicResources(transport, github, config.download)
+  ctx.provide('localBinaryInstall', createLocalBinaryInstaller(() => publicGithub))
+  ctx.provide('localTerminalEnv', createLocalTerminalEnv({
+    store,
+    publicGithub,
+    packages: packageRouter,
+    ecosystems: ecosystemRouter,
+    runtime: () => ctx.get('workspaceRuntime'),
+  }))
+  ctx.inject(['web'], (webCtx) => {
+    if (!webCtx.web.listProviders().fetch.some(provider => provider.id === LOCAL_FETCH_PROVIDER_ID)) {
+      webCtx.web.registerFetchProvider(new CommunityHttpFetchProvider(() => publicGithub))
+    }
+  })
+
+  if (config.shellOnly || !store || !sessionRun || !target) {
+    const resources = new PublicResources(transport, github, config.download, PUBLIC_GITHUB_MIRRORS)
     ctx.provide('publicArchive', (url, signal) => resources.skill(url, signal))
     installShellResolver(ctx, prepare, {
-      current: id => store.current(id),
+      ...(store ? { current: (id: ToolId) => store.current(id) } : {}),
       resources,
       packages: packageRouter,
+      ecosystems: ecosystemRouter,
       publicGithub,
       connectTimeoutMs: config.download.connectTimeoutMs,
     })
     return
   }
+
+  const catalog = activeCatalog(profile.home, target)
   const publicWorkspace = (exec: ToolExecution) => {
     const { mode, workspaceRoot } = hooks.permission(exec)
     const fs = ctx.get('fs')

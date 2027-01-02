@@ -46,6 +46,7 @@ export interface RepositoryCacheOptions {
 /** Output that names a connection failure or a timeout rather than a refusal by the server. */
 const NETWORK_FAILURE = new RegExp([
   'Could not resolve host', 'Failed to connect', 'Connection (?:refused|reset)', 'timed out', 'Network is unreachable', 'SSL', 'TLS',
+  'The requested URL returned error: (?:429|5\\d\\d)', 'unable to update url base from redirection',
 ].join('|'), 'iu')
 
 interface GitDirectory {
@@ -179,6 +180,7 @@ export class RepositoryCache {
     let lastError: DetailFailure | undefined
     for (const [index, candidate] of candidates.entries()) {
       const hasFallback = index < candidates.length - 1
+      const isMirror = candidate !== endpoint
       const timeoutMs = hasFallback ? Math.min(this.options.timeoutMs, 6000) : this.options.timeoutMs
       const started = performance.now()
       let response: Response
@@ -189,9 +191,9 @@ export class RepositoryCache {
         })
       } catch (error) {
         this.options.lifetime.throwIfAborted()
+        route?.record(candidate, false, performance.now() - started)
         const failure = new DetailFailure('network', `Could not reach ${endpoint}: ${(error as Error).message}`, { cause: error })
         if (hasFallback) {
-          route?.record(candidate, false, performance.now() - started)
           lastError = failure
           continue
         }
@@ -200,9 +202,9 @@ export class RepositoryCache {
       await response.body?.cancel()
       const elapsed = performance.now() - started
       const { status } = response
-      if (hasFallback && (status === 429 || status >= 500)) {
+      if (status === 429 || status >= 500 || (isMirror && (status === 403 || (status >= 300 && status <= 399)))) {
         route?.record(candidate, false, elapsed)
-        continue
+        if (hasFallback) continue
       }
       if (!response.ok && status !== 401 && status !== 403 && status !== 404 && (status < 300 || status > 399)) {
         throw new DetailFailure('network', `${endpoint} answered HTTP ${String(status)}`)
@@ -382,10 +384,11 @@ export class RepositoryCache {
       } catch (error) {
         if (error instanceof DetailFailure && error.reason === 'too-large') throw error
         const hasFallback = index < candidates.length - 1
-        if (hasFallback && candidate !== repository.url) {
-          if (error instanceof DetailFailure && error.reason === 'network') {
-            route?.record(candidate, false, performance.now() - started)
-          }
+        const isMirror = candidate !== repository.url
+        if (error instanceof DetailFailure && error.reason === 'network') {
+          route?.record(candidate, false, performance.now() - started)
+        }
+        if (hasFallback && (isMirror || (error instanceof DetailFailure && error.reason === 'network'))) {
           continue
         }
         if (repository.policy === 'index') throw error

@@ -362,7 +362,12 @@ export default class PluginMarket extends TypertRemoteService {
 
   /** The detail location of a published npm version on the configured CDNs, the preferred ones first. */
   private npmLocation(name: string, version: string, repository: RepositoryLocation | 'manifest', preferred: readonly string[]): DetailLocation {
-    const sources = npmFileSourceOrder(this.config.detailNpmFileSources, preferred)
+    const communityActive = Boolean(this.ctx.get('communityMirrorEnabled')) || this.ctx.get('publicGithub') !== undefined
+    const defaultOrder = this.config.detailNpmFileSources.join(',') === NPM_FILE_SOURCES.join(',')
+    const configuredSources: readonly NpmFileSource[] = communityActive && defaultOrder
+      ? ['npmmirror', 'jsdelivr', 'unpkg']
+      : this.config.detailNpmFileSources
+    const sources = npmFileSourceOrder(configuredSources, preferred)
     return { dir: '', repository, files: npmFiles(name, version, sources, { timeoutMs: this.config.fetchTimeoutMs, lifetime: this.lifetime.signal }) }
   }
 
@@ -411,11 +416,12 @@ export default class PluginMarket extends TypertRemoteService {
     try {
       for (const [index, candidate] of candidates.entries()) {
         const hasFallback = index < candidates.length - 1
+        const isMirror = candidate !== iconUrl
         const timeoutMs = hasFallback ? Math.min(this.config.fetchTimeoutMs, 6000) : this.config.fetchTimeoutMs
         const started = performance.now()
         try {
           const body = await fetchBody(candidate, this.config.detailImageMaxBytes, this.lifetime.signal, {
-            timeoutMs, lifetime: this.lifetime.signal,
+            timeoutMs, lifetime: this.lifetime.signal, allowedRedirectHosts: ['raw.githubusercontent.com'],
           })
           const elapsed = performance.now() - started
           if (body.ok) {
@@ -428,17 +434,19 @@ export default class PluginMarket extends TypertRemoteService {
             this.icons.set(cacheKey, { image, expiresAt: Date.now() + this.config.cacheTtlMs })
             return detailImageResponse(image, cacheControl)
           }
-          if (body.status === 404) return detailImageResponse(undefined, cacheControl)
-          if (hasFallback) {
+          if (body.status === 404 && !isMirror) return detailImageResponse(undefined, cacheControl)
+          const mirrorIconFault = isMirror && (body.status === 403 || (body.status >= 300 && body.status < 400))
+          if (body.status === 429 || body.status >= 500 || mirrorIconFault) {
             route?.record(candidate, false, elapsed)
-            continue
           }
+          if (hasFallback) continue
+          if (body.status === 404) return detailImageResponse(undefined, cacheControl)
           return detailImageResponse('network', cacheControl)
         } catch (error) {
           this.lifetime.signal.throwIfAborted()
-          if (hasFallback && error instanceof DetailFailure && error.reason === 'network') {
+          if (error instanceof DetailFailure && error.reason === 'network') {
             route?.record(candidate, false, performance.now() - started)
-            continue
+            if (hasFallback) continue
           }
           throw error
         }
@@ -566,8 +574,8 @@ export default class PluginMarket extends TypertRemoteService {
         response = await fetch(candidate, { signal: attemptSignal, redirect: 'error', headers: { accept: 'application/json' } })
       } catch (error) {
         if (signal.aborted) throw failed(causeChainOf(error), error)
+        route?.record(candidate, false, performance.now() - started)
         if (hasFallback) {
-          route?.record(candidate, false, performance.now() - started)
           lastFailure = failed(causeChainOf(error), error)
           continue
         }
@@ -576,8 +584,13 @@ export default class PluginMarket extends TypertRemoteService {
       if (!response.ok) {
         await response.body?.cancel()
         const elapsed = performance.now() - started
-        if (hasFallback && (response.status === 429 || response.status >= 500 || response.status === 403)) {
+        if (response.status === 429 || response.status >= 500 || (candidate !== url && response.status === 403)) {
           route?.record(candidate, false, elapsed)
+          if (hasFallback) {
+            lastFailure = failed(`HTTP ${String(response.status)}`)
+            continue
+          }
+        } else if (hasFallback && candidate !== url && (response.status === 401 || response.status === 404)) {
           lastFailure = failed(`HTTP ${String(response.status)}`)
           continue
         }

@@ -3,7 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
-import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -43,6 +43,31 @@ export interface CurrentInstallation extends Installation {
  */
 export function missing(cause: unknown): boolean {
   return cause instanceof Error && 'code' in cause && cause.code === 'ENOENT'
+}
+
+/**
+ * Stat a path without following symlinks, returning `undefined` when missing.
+ * @param path - Target filesystem path.
+ * @returns `BigIntStats` when present, or `undefined` on `ENOENT`.
+ */
+export function statIfPresent(path: string): Promise<BigIntStats | undefined> {
+  return lstat(path, { bigint: true }).catch((cause: unknown) => {
+    if (missing(cause)) return undefined
+    throw cause
+  })
+}
+
+/**
+ * Remove an empty staging directory, ignoring missing or non-empty states.
+ * @param path - Staging directory path.
+ */
+export async function removeEmptyDirectory(path: string): Promise<void> {
+  await rmdir(path).catch((cause: unknown) => {
+    if (missing(cause) || (cause instanceof Error && 'code' in cause && (cause.code === 'ENOTEMPTY' || cause.code === 'EEXIST'))) {
+      return
+    }
+    throw cause
+  })
 }
 
 /**

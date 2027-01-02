@@ -340,12 +340,25 @@ export class DwsRelease {
       } finally {
         if (connectTimer !== undefined) clearTimeout(connectTimer)
       }
-      // The declared length bounds the body read into memory.
-      if (!response.ok || response.headers.get('content-length') !== String(archive.bytes)) {
+      const declaredLength = response.headers.get('content-length')
+      if (!response.ok || response.status === 204 || response.body === null
+        || (declaredLength !== null && declaredLength !== String(archive.bytes))) {
         await response.body?.cancel()
-        throw new Error(`${url} returned HTTP ${String(response.status)} with ${response.headers.get('content-length') ?? 'no'} content length`)
+        throw new Error(`${url} returned HTTP ${String(response.status)} with ${declaredLength ?? 'no'} content length`)
       }
-      const data = Buffer.from(await response.arrayBuffer())
+      const chunks: Uint8Array[] = []
+      let total = 0
+      for await (const chunk of response.body as ReadableStream<Uint8Array>) {
+        total += chunk.byteLength
+        if (total > archive.bytes) {
+          throw new Error(`${url} returned HTTP ${String(response.status)} with ${String(total)} content length`)
+        }
+        chunks.push(chunk)
+      }
+      if (total !== archive.bytes) {
+        throw new Error(`${url} returned HTTP ${String(response.status)} with ${String(total)} content length`)
+      }
+      const data = Buffer.concat(chunks)
       if (createHash('sha256').update(data).digest('hex') !== archive.sha256) {
         throw new Error(`${url} does not match the pinned ${archive.name} of dws ${this.release.version}`)
       }

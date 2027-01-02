@@ -1,5 +1,6 @@
 /** Download one upstream skill set from a GitHub commit archive: kept files, path checks, the size bound, and the digest. */
 
+import type { PublicGithubRoute } from '@deepseek-ai/dsh-app-boot'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -150,8 +151,9 @@ export async function fetchArchive(
  * @param urls - archive download prefixes tried in order; each serves `<owner>/<repository>/tar.gz/<commit>`.
  * @param timeoutMs - how long one prefix may take to deliver the whole archive.
  * @param signal - aborts the download without trying the next prefix.
- * @param cached - Optional local Host archive lookup. The same file selection and digest apply to a cache hit.
  * @param warn - receives one message and error for each prefix that fails.
+ * @param cached - Optional local Host archive lookup. The same file selection and digest apply to a cache hit.
+ * @param publicGithub - Optional Host mirror route resolver for public GitHub archive URLs.
  * @returns the verified kept files.
  * @throws the abort reason, or an error naming the set when every prefix fails.
  */
@@ -159,6 +161,7 @@ export async function downloadSkillSet(
   set: UpstreamSkillSet, urls: readonly string[], timeoutMs: number, signal: AbortSignal,
   warn: (message: string, error: unknown) => void,
   cached?: (url: string, signal: AbortSignal) => Promise<string | undefined> | undefined,
+  publicGithub?: () => PublicGithubRoute | undefined,
 ): Promise<Map<string, Buffer>> {
   let failure: unknown
   for (const base of urls) {
@@ -167,10 +170,36 @@ export async function downloadSkillSet(
       const active = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       const path = await cached?.(url, active)
       active.throwIfAborted()
-      const files = path === undefined ? await fetchArchive(url, set, set.bytes, active)
-        : await readArchive(createReadStream(path, { signal: active }), set, set.bytes)
-      if (digestFiles(files) !== set.sha256) throw new Error(`the kept files of ${url} do not match the pinned digest`)
-      return files
+      if (path !== undefined) {
+        const files = await readArchive(createReadStream(path, { signal: active }), set, set.bytes)
+        if (digestFiles(files) !== set.sha256) throw new Error(`the kept files of ${url} do not match the pinned digest`)
+        return files
+      }
+      const route = publicGithub?.()
+      const candidates = route === undefined ? [url] : route.urls(url)
+      let candidateFailure: Error | undefined
+      for (const [index, candidate] of candidates.entries()) {
+        const hasFallback = index < candidates.length - 1
+        const attemptSignal = hasFallback
+          ? AbortSignal.any([active, AbortSignal.timeout(Math.min(timeoutMs, 15_000))])
+          : active
+        const started = performance.now()
+        try {
+          const files = await fetchArchive(candidate, set, set.bytes, attemptSignal)
+          if (digestFiles(files) !== set.sha256) {
+            throw new Error(`the kept files of ${url} do not match the pinned digest`)
+          }
+          route?.record(candidate, true, performance.now() - started, set.bytes)
+          return files
+        } catch (error) {
+          active.throwIfAborted()
+          route?.record(candidate, false, performance.now() - started)
+          candidateFailure = error instanceof Error ? error : new Error(String(error))
+          if (hasFallback) continue
+          throw error
+        }
+      }
+      throw candidateFailure ?? new Error(`no candidate answered for ${url}`)
     } catch (error) {
       signal.throwIfAborted()
       failure = error

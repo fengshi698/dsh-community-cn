@@ -87,6 +87,7 @@ export class DesktopUpdateCoordinator {
         community ? 60_000 : Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
         (authInfo, callback) => { updater.emit('login', authInfo, callback) },
         community === undefined,
+        community?.approvedRedirectOrigins,
       )
     }
     if (community) installCommunityUpdateProvider(updater, community, this.currentVersion())

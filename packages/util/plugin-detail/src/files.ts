@@ -159,27 +159,30 @@ export interface RemoteFileOptions {
   readonly timeoutMs: number
   /** Cancellation that outlives one read, such as the owning service's disposal. */
   readonly lifetime: AbortSignal
+  /** Additional lower-case HTTPS hostnames permitted as cross-origin redirect targets (such as a CDN subdomain). */
+  readonly allowedRedirectHosts?: readonly string[]
 }
 
 /** One HTTP answer: the body of a 2xx response, or the status of any other. */
 export type FetchedBody = { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly status: number }
 
-/** Redirects followed within one origin, such as a renamed repository's raw files; a redirect to another origin is not followed. */
+/** Redirects followed within one origin; cross-origin redirects require an explicit HTTPS host allowlist. */
 const MAX_REDIRECTS = 3
 
 /**
- * GET a URL, following redirects within its origin, and read the body up to `maxBytes`.
+ * GET a URL, following redirects within its origin (or explicitly allowlisted HTTPS CDN hosts), and read the body up to `maxBytes`.
  * @param url - the request URL.
  * @param maxBytes - largest accepted body.
  * @param signal - cancellation of the read.
  * @param options - deadline and service lifetime.
- * @returns the body, or the status of a non-2xx response, including a redirect to another origin.
+ * @returns the body, or the status of a non-2xx response, including a disallowed redirect to another origin.
  * @throws {DetailFailure} `network` when no response arrives or the body fails, `too-large` over `maxBytes`.
  */
 export async function fetchBody(url: string, maxBytes: number, signal: AbortSignal, options: RemoteFileOptions): Promise<FetchedBody> {
   const combined = AbortSignal.any([signal, options.lifetime, AbortSignal.timeout(options.timeoutMs)])
   let response: Response | undefined
   let target = url
+  const initialOrigin = new URL(url).origin
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     try {
       response = await fetch(target, { signal: combined, redirect: 'manual' })
@@ -190,9 +193,13 @@ export async function fetchBody(url: string, maxBytes: number, signal: AbortSign
       throw new DetailFailure('network', `Could not fetch ${target}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
     }
     const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null
-    if (location === null || !URL.canParse(location, target) || new URL(location, target).origin !== new URL(url).origin) break
+    if (location === null || !URL.canParse(location, target)) break
+    const nextUrl = new URL(location, target)
+    const allowedCrossOrigin = nextUrl.protocol === 'https:'
+      && options.allowedRedirectHosts?.includes(nextUrl.hostname.toLowerCase()) === true
+    if (nextUrl.origin !== initialOrigin && !allowedCrossOrigin) break
     await response.body?.cancel()
-    target = new URL(location, target).href
+    target = nextUrl.href
   }
   // The loop runs at least once.
   const answer = response as Response
@@ -249,6 +256,8 @@ const NPM_FILE_URLS: Record<NpmFileSource, (name: string, version: string, path:
   npmmirror: (name, version, path) => `https://registry.npmmirror.com/${name}/${version}/files/${encodePath(path)}`,
 }
 
+const NPMMIRROR_CDN_HOSTS = ['cdn.npmmirror.com', 'files.npmmirror.com'] as const
+
 /**
  * Files of one published npm package version, read from public file CDNs in order. A 404 from a CDN means the package
  * does not contain the file; a network failure or another status asks the next CDN.
@@ -265,8 +274,11 @@ export function npmFiles(name: string, version: string, sources: readonly NpmFil
       const failures: string[] = []
       for (const source of sources) {
         const url = NPM_FILE_URLS[source](name, version, path)
+        const sourceOptions = source === 'npmmirror'
+          ? { ...options, allowedRedirectHosts: [...(options.allowedRedirectHosts ?? []), ...NPMMIRROR_CDN_HOSTS] }
+          : options
         try {
-          const body = await fetchBody(url, maxBytes, signal, options)
+          const body = await fetchBody(url, maxBytes, signal, sourceOptions)
           if (body.ok) return body.bytes
           if (body.status === 404) return undefined
           failures.push(`${url}: HTTP ${String(body.status)}`)

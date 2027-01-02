@@ -56,16 +56,29 @@ export interface PublicGithubRoute {
    * @returns Environment variables (`PATH`, `GIT_EXEC_PATH`, `GIT_SSL_CAINFO`) to merge into Git and package-manager runs.
    */
   gitEnvironment(signal: AbortSignal): Promise<Readonly<Record<string, string>>>
+  /**
+   * Optional per-process Git `url.<mirror>.insteadOf` environment variables when a public GitHub mirror is healthy and
+   * the user has no custom GitHub credentials or `insteadOf` rules.
+   * @param signal - Operation cancellation.
+   * @returns `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` / `GIT_CONFIG_VALUE_*` entries, or `{}` when direct Git should run.
+   */
+  gitMirrorEnvironment?(signal: AbortSignal): Promise<Readonly<Record<string, string>>>
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Present only in a profile launched by dsh. */
     profileContext: ProfileContext
+    /** Enabled across all platforms when the community Desktop launcher starts the Host. */
+    communityMirrorEnabled?: boolean
     /** Optional profile download cache. An unknown archive stays with the caller's normal downloader. */
     publicArchive?: (url: string, signal: AbortSignal) => Promise<string | undefined>
     /** Optional public GitHub mirror routing and managed Git environment for Host services. */
     publicGithub?: PublicGithubRoute
+    /** Optional Host mirror installer for standalone CLI connector binaries verified against packaged checksums. */
+    localBinaryInstall?: (executable: string, signal: AbortSignal) => Promise<boolean>
+    /** Optional Host environment defaults merged into interactive persistent terminals at spawn time. */
+    localTerminalEnv?: (cwd: string, signal: AbortSignal) => Promise<Readonly<Record<string, string>>>
   }
 }
 

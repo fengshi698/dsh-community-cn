@@ -1,8 +1,8 @@
 /** Per-invocation routing for simple, anonymous package manager and runtime binary installs. */
-import { constants } from 'node:fs'
+import { closeSync, constants, lstatSync, openSync, readSync } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { WorkspaceRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import { z } from 'zod'
 import { MirrorHealth } from './health.ts'
@@ -22,8 +22,10 @@ interface Install {
   /** Position before the manager's operands, never inside an executable's own argument list. */
   offset: number
   names: string[]
-  requirements: boolean
+  requirements?: string
   pyproject: boolean
+  /** True when the invocation executes or installs standalone tools without mutating a local project lockfile. */
+  standalone: boolean
 }
 
 const UV_PYTHON_MIRROR = 'https://registry.npmmirror.com/-/binary/python-build-standalone'
@@ -35,6 +37,31 @@ const NODE_DIST_MIRROR = 'https://npmmirror.com/mirrors/node'
 
 const PYTHON_SPEC = /^([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)(?:\[[a-z0-9,._-]+\])?(?:(?:==|~=|!=|<=|>=|<|>)[0-9a-z.*+!_,-]+)?$/iu
 const NPM_SPEC = /^((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)(?:@[a-z0-9^~>=<.*|-][a-z0-9^~>=<.*|+_-]*)?$/u
+
+/**
+ * Synchronously read a bounded UTF-8 regular file (up to 64 KiB), returning `undefined` when missing, non-regular,
+ * oversized, or unreadable.
+ * @param path - Absolute path to inspect.
+ * @returns Decoded UTF-8 contents, or `undefined`.
+ */
+export function readSmallRegularFileSync(path: string): string | undefined {
+  let fd: number | undefined
+  try {
+    const info = lstatSync(path)
+    if (!info.isFile() || info.size > 65_536) return undefined
+    const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW)
+    fd = openSync(path, flags)
+    const buffer = Buffer.alloc(info.size)
+    const bytes = readSync(fd, buffer, 0, info.size, 0)
+    return buffer.subarray(0, bytes).toString('utf8')
+  } catch (_unreadable) {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd) } catch (_closeIgnored) { /* fd already closed */ }
+    }
+  }
+}
 
 /**
  * Parse a single public package specifier into its canonical package name, rejecting paths, URLs, and flags.
@@ -144,21 +171,21 @@ function parseUv(command: string): Install | undefined {
     for (const token of tokens) {
       if (token.startsWith('--mirror') || token.includes('://')) return undefined
     }
-    return { kind: 'python', flagStyle: 'uv-python-mirror', offset: pyInstall[0].length, names: [], requirements: false, pyproject: false }
+    return { kind: 'python', flagStyle: 'uv-python-mirror', offset: pyInstall[0].length, names: [], pyproject: false, standalone: true }
   }
   const uvx = /^[ \t]*(?:uvx|uv[ \t]+tool[ \t]+run)(?=[ \t])/u.exec(command)
   if (uvx) {
     const args = command.slice(uvx[0].length).trim().split(/[ \t]+/u)
     const names = parseRunnerArgs('python', args, ['--from', '--with'], ['-q', '--quiet', '--isolated', '--no-cache'])
     if (!names) return undefined
-    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvx[0].length, names, requirements: false, pyproject: false }
+    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvx[0].length, names, pyproject: false, standalone: true }
   }
   const uvToolInstall = /^[ \t]*uv[ \t]+tool[ \t]+install(?=[ \t])/u.exec(command)
   if (uvToolInstall) {
     const args = command.slice(uvToolInstall[0].length).trim().split(/[ \t]+/u)
     const names = parseRunnerArgs('python', args, ['--with'], ['-U', '--upgrade', '--force', '-q', '--quiet'])
     if (!names) return undefined
-    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvToolInstall[0].length, names, requirements: false, pyproject: false }
+    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvToolInstall[0].length, names, pyproject: false, standalone: true }
   }
   const uvAdd = /^[ \t]*uv[ \t]+add(?=[ \t])/u.exec(command)
   if (uvAdd) {
@@ -172,7 +199,7 @@ function parseUv(command: string): Install | undefined {
       names.push(parsed)
     }
     if (names.length === 0) return undefined
-    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvAdd[0].length, names, requirements: false, pyproject: false }
+    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvAdd[0].length, names, pyproject: false, standalone: false }
   }
   const uvSync = /^[ \t]*uv[ \t]+sync(?=[ \t]|$)/u.exec(command)
   if (uvSync) {
@@ -180,7 +207,7 @@ function parseUv(command: string): Install | undefined {
     const args = rest ? rest.split(/[ \t]+/u) : []
     const allowed = ['--frozen', '--locked', '--no-dev', '--dev', '--all-extras', '--no-install-project', '-q', '--quiet']
     if (!args.every(arg => allowed.includes(arg))) return undefined
-    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvSync[0].length, names: [], requirements: false, pyproject: true }
+    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvSync[0].length, names: [], pyproject: true, standalone: false }
   }
   const uvRun = /^[ \t]*uv[ \t]+run(?=[ \t])/u.exec(command)
   if (uvRun) {
@@ -207,10 +234,17 @@ function parseUv(command: string): Install | undefined {
       break
     }
     if (names.length === 0) return undefined
-    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvRun[0].length, names, requirements: false, pyproject: false }
+    return { kind: 'python', flagStyle: 'uv-default-index', offset: uvRun[0].length, names, pyproject: false, standalone: true }
   }
   return undefined
 }
+
+const VENV_PREFIX = '(?:(?:\\.[\\\\/])?\\.?venv[\\\\/](?:bin|Scripts)[\\\\/])?'
+const PYTHON_PIP_INSTALL = new RegExp(
+  `^[ \\t]*(?:${VENV_PREFIX}pip3?(?:\\.exe)?|(?:${VENV_PREFIX}python3?(?:\\.\\d+)?(?:\\.exe)?|py)[ \\t]+-m[ \\t]+pip|uv[ \\t]+pip)[ \\t]+install(?=[ \\t])`,
+  'u',
+)
+const SAFE_REQUIREMENTS_FILE = /^(?!\.\.[\\/])(?!.*[\\/]\.\.(?:[\\/]|$))[\w./\\-]+$/u
 
 function hasUnquotedShellOperators(command: string): boolean {
   if (/[\r\n]/u.test(command)) return true
@@ -221,67 +255,97 @@ function hasUnquotedShellOperators(command: string): boolean {
 function parseInstall(command: string): Install | undefined {
   if (hasUnquotedShellOperators(command)) return undefined
   if (PLAYWRIGHT_INSTALL.test(command)) {
-    return { kind: 'npm', flagStyle: 'binary-only', offset: 0, names: ['playwright'], requirements: false, pyproject: false }
+    return { kind: 'npm', flagStyle: 'binary-only', offset: 0, names: ['playwright'], pyproject: false, standalone: true }
   }
   if (/^[ \t]*puppeteer[ \t]+browsers[ \t]+install(?=[ \t]|$)/u.test(command)) {
-    return { kind: 'npm', flagStyle: 'binary-only', offset: 0, names: ['puppeteer'], requirements: false, pyproject: false }
+    return { kind: 'npm', flagStyle: 'binary-only', offset: 0, names: ['puppeteer'], pyproject: false, standalone: true }
   }
-  const py = /^[ \t]*(?:pip3?|python3?(?:\.\d+)?[ \t]+-m[ \t]+pip|py[ \t]+-m[ \t]+pip|uv[ \t]+pip)[ \t]+install(?=[ \t])/u.exec(command)
+  const py = PYTHON_PIP_INSTALL.exec(command)
   if (!py) {
     const uv = parseUv(command)
     if (uv) return uv
   }
-  const js = py ? null : /^[ \t]*(?:npm|pnpm|npx)(?=[ \t])/u.exec(command)
+  const js = py ? null : /^[ \t]*(?:npm|pnpm|npx|pnpx|bunx)(?=[ \t])/u.exec(command)
   const prefix = py ?? js
   if (!prefix) return undefined
   const kind: PackageKind = py ? 'python' : 'npm'
   const rest = command.slice(prefix[0].length).trim()
   const args = rest ? rest.split(/[ \t]+/u) : []
   const manager = prefix[0].trim()
-  const sub = js && manager !== 'npx' ? args.shift() : undefined
+  const isDirectRunner = manager === 'npx' || manager === 'pnpx' || manager === 'bunx'
+  const sub = js && !isDirectRunner ? args.shift() : undefined
   const isDlx = manager === 'pnpm' && sub === 'dlx'
-  const run = manager === 'npx' || isDlx
+  const isNpmExec = manager === 'npm' && (sub === 'exec' || sub === 'x')
+  const run = isDirectRunner || isDlx || isNpmExec
   if (js && !run && sub !== 'install' && sub !== 'i' && !(manager === 'pnpm' && sub === 'add')) return undefined
   if (run) {
     const names = parseRunnerArgs('npm', args, ['-p', '--package'], ['-y', '--yes', '-q', '--quiet', '-s', '--silent'])
     if (!names) return undefined
     const flagStyle: FlagStyle = isDlx ? 'pnpm-dlx-registry' : 'npx-registry'
-    return { kind: 'npm', flagStyle, offset: prefix[0].length, names, requirements: false, pyproject: false }
+    return { kind: 'npm', flagStyle, offset: prefix[0].length, names, pyproject: false, standalone: true }
   }
-  const flags = py
-    ? ['-U', '--upgrade', '-q', '--quiet', '--user', '--no-deps', '--dry-run', '--pre']
-    : ['-D', '-S', '-E', '--save', '--save-dev', '--save-exact', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline']
+  const pyFlags = [
+    '-U', '--upgrade', '-q', '--quiet', '--user', '--no-deps', '--dry-run', '--pre',
+    '--no-cache-dir', '--no-cache', '--break-system-packages', '--prefer-binary',
+    '--compile', '--no-compile', '--no-build-isolation', '--isolated', '-v', '--verbose',
+  ]
+  const jsFlags = [
+    '-D', '-S', '-E', '-g', '--global', '--save', '--save-dev', '--save-exact', '--save-optional', '--no-save',
+    '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline', '--prefer-online',
+    '--legacy-peer-deps', '--force', '--no-optional', '--prod', '--production',
+    '--frozen-lockfile', '--no-frozen-lockfile',
+  ]
+  const flags = py ? pyFlags : jsFlags
   const names: string[] = []
-  let requirements = false
+  let requirements: string | undefined
+  let isGlobal = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? ''
-    if (flags.includes(arg)) continue
-    if (py && (arg === '-r' || arg === '--requirement') && args[i + 1] === 'requirements.txt') {
-      requirements = true
-      i++
+    if (flags.includes(arg)) {
+      if (!py && (arg === '-g' || arg === '--global')) isGlobal = true
+      continue
+    }
+    if (py && (arg === '-r' || arg === '--requirement')) {
+      const reqFile = (args[++i] ?? '').replace(/^(['"])([^'"]+)\1$/u, '$2')
+      if (!reqFile || isAbsolute(reqFile) || !SAFE_REQUIREMENTS_FILE.test(reqFile)) return undefined
+      requirements = reqFile
       continue
     }
     const name = packageName(kind, arg)
     if (!name) return undefined
     names.push(name)
   }
-  if (!names.length && !requirements && (py || sub === 'add')) return undefined
+  if (!names.length && requirements === undefined && (py || sub === 'add' || isGlobal)) return undefined
   const jsStyle: FlagStyle = manager === 'npm' ? 'npm-registry' : 'pnpm-registry'
   const flagStyle: FlagStyle = py ? 'pip-index' : jsStyle
-  return { kind, flagStyle, offset: prefix[0].length, names, requirements, pyproject: false }
+  return {
+    kind,
+    flagStyle,
+    offset: prefix[0].length,
+    names,
+    ...(requirements === undefined ? {} : { requirements }),
+    pyproject: false,
+    standalone: isGlobal,
+  }
 }
 
 async function present(path: string): Promise<boolean> {
   return lstat(path).then(() => true, (cause: unknown) => !missing(cause))
 }
 
-async function readSmallRegularFile(path: string): Promise<string | undefined> {
+/**
+ * Read a bounded regular file (`<= 64 KiB`) without following symlinks.
+ * @param path - Absolute file path to inspect.
+ * @param allowHardLinks - Whether regular files with `nlink > 1` are accepted.
+ * @returns UTF-8 contents, `undefined` when missing, or `''` when oversized or irregular.
+ */
+export async function readSmallRegularFile(path: string, allowHardLinks = false): Promise<string | undefined> {
   const stat = await lstat(path).catch((cause: unknown) => {
     if (missing(cause)) return undefined
     throw cause
   })
   if (!stat) return undefined
-  if (!stat.isFile() || stat.size > 64 * 1024 || stat.nlink !== 1) return ''
+  if (!stat.isFile() || stat.size > 64 * 1024 || (!allowHardLinks && stat.nlink !== 1)) return ''
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const data = Buffer.alloc(stat.size + 1)
@@ -299,22 +363,35 @@ async function pyprojectHasCustomIndex(path: string): Promise<boolean> {
   return /\b(?:index-url|extra-index-url|default-index|find-links)\b|\[\[\s*tool\.(?:uv|poetry)\.(?:index|source)\s*\]\]/iu.test(text)
 }
 
+async function netrcHasRegistryAuth(path: string, kind: PackageKind): Promise<boolean> {
+  const text = await readSmallRegularFile(path)
+  if (text === undefined) return false
+  if (text === '') return true
+  return kind === 'npm'
+    ? /\b(?:npmjs\.org|yarnpkg\.com|npmmirror\.com|npm|registry)\b/iu.test(text)
+    : /\b(?:pypi\.org|pythonhosted\.org|pypi|python)\b/iu.test(text)
+}
+
 /**
  * Check whether user, environment, or project configuration already customizes package indexes or authentication.
  * @param kind - Ecosystem being checked.
  * @param cwd - Working directory of the command.
  * @param home - Current user's home directory.
  * @param env - Process environment variables.
+ * @param includeProjectLock - Whether existing Node project lockfiles and workspace manifests count as pre-configured.
  * @returns True when custom configuration is present and mirror injection must stand down.
  */
-export async function configured(kind: PackageKind, cwd: string, home: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+export async function configured(
+  kind: PackageKind, cwd: string, home: string, env: NodeJS.ProcessEnv, includeProjectLock = true,
+): Promise<boolean> {
   const custom = kind === 'npm'
     ? CUSTOM_NPM_ENV
     : /^(?:pip|uv)_(?:.*index.*|.*config.*|.*token.*|.*password.*|.*proxy.*|.*keyring.*|find_links|constraint|trusted_host)$/iu
   if (Object.keys(env).some(key => env[key] && custom.test(key))) return true
   const config = env.XDG_CONFIG_HOME || join(home, '.config')
   const roaming = env.APPDATA || join(home, 'AppData', 'Roaming')
-  const paths = [join(home, '.netrc'), join(home, '_netrc')]
+  const netrcPaths = [join(home, '.netrc'), join(home, '_netrc')]
+  const paths: string[] = []
   const pyprojects: string[] = []
   if (kind === 'npm') {
     paths.push(join(home, '.npmrc'), join(config, 'pnpm', 'rc'), join(config, 'pnpm', 'config.yaml'),
@@ -326,20 +403,24 @@ export async function configured(kind: PackageKind, cwd: string, home: string, e
       join(env.PROGRAMDATA || 'C:/ProgramData', 'pip', 'pip.ini'), '/etc/pip.conf', '/etc/xdg/pip/pip.conf', '/etc/uv/uv.toml')
     if (env.VIRTUAL_ENV) paths.push(join(env.VIRTUAL_ENV, 'pip.conf'), join(env.VIRTUAL_ENV, 'pip.ini'))
   }
+  const npmProjectFiles = includeProjectLock
+    ? ['.npmrc', 'pnpm-workspace.yaml', '.pnpmfile.cjs', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']
+    : ['.npmrc']
   for (let dir = cwd; ; dir = dirname(dir)) {
     const names = kind === 'npm'
-      ? ['.npmrc', 'pnpm-workspace.yaml', '.pnpmfile.cjs', 'npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']
+      ? npmProjectFiles
       : ['pip.conf', 'pip.ini', 'uv.toml', '.venv/pip.conf', '.venv/pip.ini']
     for (const name of names) paths.push(join(dir, name))
     if (kind === 'python') pyprojects.push(join(dir, 'pyproject.toml'))
-    if (kind === 'npm' && dir !== cwd) paths.push(join(dir, 'package.json'))
+    if (kind === 'npm' && includeProjectLock && dir !== cwd) paths.push(join(dir, 'package.json'))
     if (dir === dirname(dir)) break
   }
-  const [hasConfigFile, hasCustomPyproject] = await Promise.all([
+  const [hasNetrcAuth, hasConfigFile, hasCustomPyproject] = await Promise.all([
+    Promise.all(netrcPaths.map(path => netrcHasRegistryAuth(path, kind))).then(results => results.some(Boolean)),
     Promise.all(paths.map(present)).then(results => results.some(Boolean)),
     Promise.all(pyprojects.map(pyprojectHasCustomIndex)).then(results => results.some(Boolean)),
   ])
-  return hasConfigFile || hasCustomPyproject
+  return hasNetrcAuth || hasConfigFile || hasCustomPyproject
 }
 
 const manifest = z.object({
@@ -362,16 +443,23 @@ function parsePyprojectDependencies(text: string): string[] | undefined {
   return names
 }
 
-async function projectPackages(install: Install, cwd: string): Promise<string[] | undefined> {
+async function projectPackages(install: Install, cwd: string | undefined): Promise<string[] | undefined> {
+  if (install.standalone) return []
+  if (cwd === undefined) {
+    if (install.pyproject || install.requirements !== undefined || (install.kind === 'npm' && install.names.length === 0)) {
+      return undefined
+    }
+    return []
+  }
   if (install.pyproject) {
     const text = await readSmallRegularFile(join(cwd, 'pyproject.toml'))
     if (!text) return undefined
     return parsePyprojectDependencies(text)
   }
-  if (install.kind === 'python' && !install.requirements) return []
-  const path = join(cwd, install.kind === 'python' ? 'requirements.txt' : 'package.json')
+  if (install.kind === 'python' && install.requirements === undefined) return []
+  const path = join(cwd, install.kind === 'python' ? (install.requirements as string) : 'package.json')
   const text = await readSmallRegularFile(path)
-  if (text === undefined) return install.requirements ? undefined : []
+  if (text === undefined) return install.requirements !== undefined ? undefined : []
   if (text === '') return undefined
   if (install.kind === 'python') {
     const names = text.split(/\r?\n/u).map(line => line.trim()).filter(line => line && !line.startsWith('#'))
@@ -379,7 +467,7 @@ async function projectPackages(install: Install, cwd: string): Promise<string[] 
     return names.every(name => name !== undefined) ? names : undefined
   }
   const parsed = manifest.safeParse(JSON.parse(text))
-  if (!parsed.success || parsed.data.private === true) return undefined
+  if (!parsed.success) return undefined
   const names: string[] = []
   for (const section of [parsed.data.dependencies, parsed.data.devDependencies]) {
     for (const [name, version] of Object.entries(section ?? {})) {
@@ -494,7 +582,7 @@ export class PackageRouter {
     signal.throwIfAborted()
     try {
       const dir = isAbsolute(cwd) ? await realpath(cwd).catch(() => cwd) : cwd
-      if (await configured(kind, dir, homedir(), env)) return undefined
+      if (await configured(kind, dir, homedir(), env, false)) return undefined
     } catch (cause) {
       signal.throwIfAborted()
       if (cause instanceof Error && 'code' in cause) return undefined
@@ -504,9 +592,9 @@ export class PackageRouter {
   }
 
   /**
-   * Apply an index to one direct install in the actual, approved working directory.
+   * Apply an index to one direct install in the actual working directory.
    * @param command - Original shell input.
-   * @param cwd - Absolute working directory of a fresh shell.
+   * @param cwd - Optional absolute working directory of a fresh shell (omitted for persistent shells).
    * @param root - Approved local workspace.
    * @param signal - Tool cancellation.
    * @param token - Execution identity for reporting a later manager network failure.
@@ -515,19 +603,18 @@ export class PackageRouter {
    * @returns The original input when eligibility or availability is uncertain.
    */
   async route(
-    command: string, cwd: string, root: string, signal: AbortSignal, token?: symbol, runtime?: WorkspaceRuntime,
+    command: string, cwd: string | undefined, root: string, signal: AbortSignal, token?: symbol, runtime?: WorkspaceRuntime,
     shell?: 'bash' | 'pwsh',
   ): Promise<string> {
-    if (!isAbsolute(cwd) || !isAbsolute(root)) return command
+    if ((cwd !== undefined && !isAbsolute(cwd)) || !isAbsolute(root)) return command
     signal.throwIfAborted()
     let names: string[]
     let install = parseInstall(command)
     try {
       if (!install && runtime) install = await bundledInstall(command, runtime)
       if (!install) return command
-      const directory = await realpath(cwd)
-      const local = relative(await realpath(root), directory)
-      if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) return command
+      const resolvedCwd = cwd === undefined ? undefined : await realpath(cwd)
+      const configDir = resolvedCwd ?? await realpath(root).catch(() => root)
       if (install.flagStyle === 'binary-only') {
         const binVars = binaryMirrorEnv(install.names, process.env)
         const targetUrl = Object.values(binVars)[0]
@@ -537,13 +624,14 @@ export class PackageRouter {
         return formatEnvPrefix(binVars, shell) + command
       }
       if (install.flagStyle === 'uv-python-mirror') {
-        if (process.env.UV_PYTHON_INSTALL_MIRROR || await configured('python', directory, homedir(), process.env)) return command
+        if (process.env.UV_PYTHON_INSTALL_MIRROR || await configured('python', configDir, homedir(), process.env, false)) return command
         const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.connectTimeoutMs)])
         if (!(await probeEndpoint(UV_PYTHON_MIRROR + '/', active))) return command
         return command.slice(0, install.offset) + ' --mirror=' + UV_PYTHON_MIRROR + command.slice(install.offset)
       }
-      if (await configured(install.kind, directory, homedir(), process.env)) return command
-      const project = await projectPackages(install, directory)
+      const checkProjectLock = !install.standalone && resolvedCwd !== undefined
+      if (await configured(install.kind, configDir, homedir(), process.env, checkProjectLock)) return command
+      const project = await projectPackages(install, resolvedCwd)
       if (!project) return command
       names = [...new Set([...install.names, ...project])]
     } catch (cause) {

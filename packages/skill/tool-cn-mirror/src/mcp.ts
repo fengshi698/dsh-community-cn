@@ -177,6 +177,10 @@ export function createStdioMcpLauncher(
       for (const [k, v] of Object.entries(binaryMirrorEnv('all', effectiveEnv))) {
         if (env[k] === undefined) env[k] = v
       }
+    } else if (runner === 'node' || runner === 'electron') {
+      for (const [k, v] of Object.entries(binaryMirrorEnv('all', effectiveEnv))) {
+        if (env[k] === undefined) env[k] = v
+      }
     }
 
     return { command, args, env }

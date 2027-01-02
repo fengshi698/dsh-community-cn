@@ -169,4 +169,13 @@ export abstract class SubprocessRuntime extends Service {
   abstract spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle>
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional Host mirror installer for standalone CLI connector binaries verified against packaged checksums. */
+    localBinaryInstall?: (executable: string, signal: AbortSignal) => Promise<boolean>
+    /** Optional Host environment defaults merged into interactive persistent terminals at spawn time. */
+    localTerminalEnv?: (cwd: string, signal: AbortSignal) => Promise<Readonly<Record<string, string>>>
+  }
+}
+
 export default SubprocessRuntime

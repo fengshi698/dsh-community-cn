@@ -58,6 +58,7 @@ export function repositoryFiles(repository: RepositoryRef, commit: string | unde
     let lastNetworkFailure: DetailFailure | undefined
     for (const [index, candidate] of candidates.entries()) {
       const hasFallback = index < candidates.length - 1
+      const isMirror = candidate !== rawUrl
       const timeoutMs = hasFallback ? Math.min(options.timeoutMs, 6000) : options.timeoutMs
       const started = performance.now()
       try {
@@ -67,19 +68,27 @@ export function repositoryFiles(repository: RepositoryRef, commit: string | unde
           route?.record(candidate, true, elapsed, body.bytes.byteLength)
           return body.bytes
         }
-        if (body.status === 404 || body.status === 401 || body.status === 403) return undefined
-        if (hasFallback && (body.status === 429 || body.status >= 500)) {
+        const mirrorErrorStatus = body.status === 403 || body.status === 429
+          || body.status >= 500 || (body.status >= 300 && body.status < 400)
+        if (isMirror && hasFallback && mirrorErrorStatus) {
           route?.record(candidate, false, elapsed)
           continue
+        }
+        if (body.status === 404 || body.status === 401 || body.status === 403) return undefined
+        if (body.status === 429 || body.status >= 500 || (body.status >= 300 && body.status < 400)) {
+          route?.record(candidate, false, elapsed)
+          if (hasFallback) continue
         }
         throw new DetailFailure('network', `${repository.url}: ${path} answered HTTP ${String(body.status)}`)
       } catch (error) {
         signal.throwIfAborted()
         options.lifetime.throwIfAborted()
-        if (hasFallback && error instanceof DetailFailure && error.reason === 'network') {
+        if (error instanceof DetailFailure && error.reason === 'network') {
           route?.record(candidate, false, performance.now() - started)
-          lastNetworkFailure = error
-          continue
+          if (hasFallback) {
+            lastNetworkFailure = error
+            continue
+          }
         }
         throw error
       }

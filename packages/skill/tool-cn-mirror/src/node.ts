@@ -16,7 +16,7 @@ import { installedFiles, npmInventory, portablePart } from './npm-files.ts'
 import { checkPackageManifest, invalidNodeLock, npmSources, planNodeLock } from './npm-lock.ts'
 import { publishDirectory, sameDirectory } from './publish-directory.ts'
 import type { Run } from './run.ts'
-import { missing, readPinned, sameFile } from './store.ts'
+import { readPinned, sameFile, statIfPresent } from './store.ts'
 import type { Transport } from './transport.ts'
 import type { NpmFile } from './types.ts'
 
@@ -90,13 +90,6 @@ function localPath(path: string, allowRoot = false): string {
   const parts = path.split(/[\\/]/u)
   if (path.length > 1024 || parts.some(part => !portablePart(part))) throw pathError()
   return parts.join(sep)
-}
-
-async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
-  return lstat(path, { bigint: true }).catch((cause: unknown) => {
-    if (missing(cause)) return undefined
-    throw cause
-  })
 }
 
 async function directory(path: string): Promise<Directory> {

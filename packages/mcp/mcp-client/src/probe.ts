@@ -22,7 +22,7 @@ import type { Config } from './index.ts'
 
 /** Options for one {@link probeServer} call. */
 export interface McpProbeOptions {
-  /** Budget for the whole probe (connect + listing) in milliseconds; default 10000. */
+  /** Budget for the whole probe (connect + listing) in milliseconds; default 10000 for HTTP, 30000 for stdio. */
   timeoutMs?: number
   /** Maximum listing pages before returning a truncated result; default 16. */
   maxPages?: number
@@ -35,8 +35,11 @@ export interface McpProbeOptions {
   signal?: AbortSignal
 }
 
-/** Default whole-probe budget (ms): interactive surfaces need a bounded answer. */
+/** Default whole-probe budget (ms) for HTTP transports: interactive surfaces need a bounded answer. */
 const DEFAULT_PROBE_TIMEOUT_MS = 10_000
+
+/** Default whole-probe budget (ms) for stdio transports, which may download and cold-start a package runner on first run. */
+const DEFAULT_STDIO_PROBE_TIMEOUT_MS = 30_000
 
 /** Listing page cap: a cursor loop or firehose server ends as truncation, not a hang. */
 const PROBE_MAX_PAGES = 16
@@ -44,8 +47,9 @@ const PROBE_MAX_PAGES = 16
 /** Tool-name cap on the returned list. */
 const PROBE_MAX_TOOL_NAMES = 512
 
-function resolveProbeOptions(options: McpProbeOptions) {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
+function resolveProbeOptions(options: McpProbeOptions, transport: Config['transport']) {
+  const defaultTimeout = transport === 'stdio' ? DEFAULT_STDIO_PROBE_TIMEOUT_MS : DEFAULT_PROBE_TIMEOUT_MS
+  const timeoutMs = options.timeoutMs ?? defaultTimeout
   const maxPages = options.maxPages ?? PROBE_MAX_PAGES
   const maxToolNames = options.maxToolNames ?? PROBE_MAX_TOOL_NAMES
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('probeServer: timeoutMs must be a positive finite number')
@@ -63,7 +67,7 @@ function resolveProbeOptions(options: McpProbeOptions) {
  * @throws for invalid options, malformed templates, or a missing required credentials provider.
  */
 export async function probeServer(ctx: Context, config: Config, options: McpProbeOptions = {}): Promise<McpProbeResult> {
-  const spec = resolveProbeOptions(options)
+  const spec = resolveProbeOptions(options, config.transport)
   const startedAt = Date.now()
   const remaining = (): number => spec.timeoutMs - (Date.now() - startedAt)
   const binding = new McpTemplateBinding(ctx, config)

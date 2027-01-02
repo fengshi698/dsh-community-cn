@@ -553,9 +553,11 @@ export class TerminalController extends TypertRemoteService {
     agent: Agent, owner: OwnedSession, id: WebTerminalId, prepare: (signal: AbortSignal) => Promise<TerminalLaunch>, signal: AbortSignal,
   ): Promise<BrowserTerminal> {
     const { info, argv, env, release } = await prepare(signal)
+    const extraEnv = await this.ctx.get('localTerminalEnv')?.(info.cwd, signal)
+    const mergedEnv = extraEnv === undefined ? env : { ...extraEnv, ...env }
     const handle = await this.execution(agent).subprocess.spawnTerminal({
       argv, cwd: info.cwd, cols: info.cols, rows: info.rows,
-      terminalType: 'xterm-256color', env,
+      terminalType: 'xterm-256color', env: mergedEnv,
       shellActivity: true,
       graceMs: this.config.disposeGraceMs, signal,
     })
