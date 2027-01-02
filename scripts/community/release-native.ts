@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { lstat, mkdtemp, readdir, rm, rmdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { verifyMacOSDiskImage, verifyMacOSNotarizedApplication, verifyMacOSSignature } from '../../apps/desktop/scripts/verify-macos-signature.mjs'
 import type { CommunityIdentity } from '../../apps/desktop/src/community.ts'
@@ -14,14 +14,14 @@ const options = { timeout, env: { SystemRoot: process.env.SystemRoot, TEMP: proc
 
 /**
  * @param archive - Absolute application ASAR path.
- * @param path - Entry within the archive.
+ * @param path - Slash-separated entry within the archive. The ASAR reader uses host path separators.
  * @returns Bytes from the ASAR reader pinned by Desktop's builder.
  */
 export function archiveFile(archive: string, path: string): Buffer {
   const desktop = createRequire(new URL('../../apps/desktop/package.json', import.meta.url))
   const builder = createRequire(desktop.resolve('app-builder-lib/package.json'))
   const asar = builder('@electron/asar') as { extractFile: (file: string, entry: string) => Buffer }
-  return asar.extractFile(archive, path)
+  return asar.extractFile(archive, normalize(path))
 }
 
 async function windowsFile(

@@ -1,6 +1,7 @@
 /** Community signing selection and inspection of final Desktop files. */
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -59,6 +60,22 @@ it('keeps both Windows data cleanup targets under the selected channel and skips
     'StrCpy $UnTarget "${DSH_LOCAL_DATA_ROOT}\\${DSH_COMMUNITY_CACHE}"',
   ])
   expect(cleanup).toContain('StrCpy $UnSkipCommand "-SkipCommand"')
+})
+
+it('reads nested slash-separated entries from a real Desktop ASAR and rejects absent files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'release-asar-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const desktop = createRequire(new URL('../../apps/desktop/package.json', import.meta.url))
+  const builder = createRequire(desktop.resolve('app-builder-lib/package.json'))
+  const asar = builder('@electron/asar') as { createPackage(source: string, archive: string): Promise<void> }
+  const source = join(root, 'source')
+  const archive = join(root, 'app.asar')
+  const entry = 'dsh/node_modules/@deepseek-ai/dsh-tool-cn-mirror/lib/index.js'
+  await mkdir(dirname(join(source, entry)), { recursive: true })
+  await writeFile(join(source, entry), 'plugin')
+  await asar.createPackage(source, archive)
+  expect(native.archiveFile(archive, entry).toString()).toBe('plugin')
+  expect(() => native.archiveFile(archive, 'dsh/lib/missing.js')).toThrow()
 })
 
 it('blocks an unknown file even if renamed to a signed installer and reports its actual bytes', async () => {
@@ -263,13 +280,19 @@ it.each(['unchanged-dmg', 'different-content', 'zip'])('checks the private copy 
   const path = scenario === 'zip' ? f.file : f.file.replace(/\.zip$/u, '.dmg')
   await writeFile(path, 'original')
   f.publisher.mockImplementationOnce(async (copy) => {
-    const { mtime } = await lstat(copy)
-    if (scenario === 'different-content') await writeFile(copy, 'modified')
-    else await chmod(copy, (await lstat(copy)).mode)
-    if (scenario === 'different-content') await utimes(copy, 2, mtime)
+    const before = await lstat(copy, { bigint: true })
+    if (scenario === 'different-content') {
+      await writeFile(copy, 'modified')
+      await utimes(copy, 2, before.mtime)
+    } else {
+      // Setting the existing mode is a no-op on Windows. Toggle the read-only bit and restore it.
+      await chmod(copy, 0o400)
+      await chmod(copy, Number(before.mode))
+    }
   })
   const result = await inspectRelease(path)
   expect(result.trust).toBe(scenario === 'unchanged-dmg' ? 'verified' : 'blocked')
+  if (scenario === 'zip') expect(result.reason).toBe('Snapshot changed during inspection')
   const copy = f.publisher.mock.calls[0]![0]
   expect(copy).not.toBe(path)
   expect(await readFile(path, 'utf8')).toBe('original')
