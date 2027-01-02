@@ -105,7 +105,10 @@ async function boot(fault?: Fault, mode = 'workspace-write') {
     if (!name) throw new Error('No staged video')
     const replacement = join(root, name, 'replacement')
     await writeFile(replacement, Buffer.alloc(original.length, 8))
-    await rename(replacement, join(root, name, 'input'))
+    const input = join(root, name, 'input')
+    // Windows permits moving the open snapshot but not overwriting it in place.
+    if (process.platform === 'win32') await rename(input, join(root, name, 'previous'))
+    await rename(replacement, input)
   }
   store.prepare.mockImplementation(async ({ id, notify }) => {
     expect(id).toBe('ffmpeg')

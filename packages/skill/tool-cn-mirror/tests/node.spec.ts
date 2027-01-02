@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
@@ -27,6 +27,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import ApprovalService, { type ApprovalOutcome, type ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 import * as Mirror from '../src/index.ts'
 import type { NpmFile } from '../src/types.ts'
 import type { Transport } from '../src/transport.ts'
@@ -329,7 +330,10 @@ it.each([
   expect(await readdir(workspace)).toEqual(['公开 项目'])
 })
 
-it('refuses a post-install file change before delivering the new project', async () => {
+// A real offline install starts separate Node processes for version checks, fetch and install.
+const offlineInstall = { timeout: Math.max(30_000, coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 0) }
+
+it('refuses a post-install file change before delivering the new project', offlineInstall, async () => {
   const fixture = await tarball('fixture-parent')
   const { manifest, input } = fixtureLock(fixture.record)
   const { answer, call, launches, workspace } = await boot(input, 'danger-full-access', {
@@ -346,7 +350,7 @@ it('refuses a post-install file change before delivering the new project', async
   expect(await readdir(workspace)).not.toContain('新 项目')
 })
 
-it.skipIf(!canPublish).each(['mkdir', 'writeFile'] as const)('keeps delivery private when %s overlaps an output ancestor move', async (kind) => {
+it.skipIf(!canPublish).each(['mkdir', 'writeFile'] as const)('keeps delivery private when %s overlaps an output ancestor move', offlineInstall, async (kind) => {
   const fixture = await tarball('fixture-parent')
   const { manifest, input } = fixtureLock(fixture.record)
   const { answer, call, workspace } = await boot(input, 'danger-full-access', { manifest, pins: [fixture.record], runtime })
@@ -373,7 +377,7 @@ it.skipIf(!canPublish).each(['mkdir', 'writeFile'] as const)('keeps delivery pri
   expect(await readFile(join(moved, 'concurrent.txt'), 'utf8')).toBe('keep this content')
 })
 
-it.skipIf(!canPublish)('validates the full dependency tree and copies only verified package files after a real offline installation', async () => {
+it.skipIf(!canPublish)('validates the full dependency tree and copies only verified package files after a real offline installation', offlineInstall, async () => {
   const parent = await tarball('fixture-parent', { dependencies: { 'fixture-leaf': '^1.0.0' } })
   const leaf = await tarball('fixture-leaf')
   const pnpmPackage: unknown = JSON.parse(await readFile(join(dirname(dirname(pnpm)), 'package.json'), 'utf8'))
@@ -415,7 +419,7 @@ it.skipIf(!canPublish)('validates the full dependency tree and copies only verif
   expect(await readFile(join(home, '.npmrc'), 'utf8')).toBe('registry=https://registry.npmjs.org/\n')
 })
 
-it.skipIf(!canPublish)('runs offline pnpm in the Session temp grant and delivers outside that grant under workspace-write', async () => {
+it.skipIf(!canPublish)('runs offline pnpm in the Session temp grant and delivers outside that grant under workspace-write', offlineInstall, async () => {
   const fixture = await tarball('fixture-parent')
   const { manifest, input } = fixtureLock(fixture.record)
   const { answer, call, launches, workspace, temp } = await boot(input, 'workspace-write', {
@@ -439,6 +443,22 @@ it.skipIf(!canPublish)('runs offline pnpm in the Session temp grant and delivers
   expect(await readdir(workspace)).toEqual(['公开 项目', '新 项目'])
   expect(await readFile(join(output, 'package.json'), 'utf8')).toBe(manifest)
   expect(await readFile(join(output, 'pnpm-lock.yaml'), 'utf8')).toBe(input)
+})
+
+it.runIf(process.platform === 'win32')('rejects edited manifest bytes even when the sandbox grant changes ctime and mtime is restored', async () => {
+  const setup = await boot(lock, 'workspace-write', {
+    runtime, sessionTemp: true,
+    afterProcess() {
+      writeFileSync(path, pkg.replace('7.0.0', '8.0.0'))
+      utimesSync(path, 1, 1)
+    },
+  })
+  const path = join(setup.project, 'package.json')
+  utimesSync(path, 1, 1)
+  setup.answer.mockResolvedValue('allowed-once')
+  expect(await setup.call()).toMatchObject({ error: { info: { code: 'CN_NODE_WORKSPACE_CHANGED' } } })
+  expect(setup.launches).toHaveBeenCalledOnce()
+  expect(fetchVerified).not.toHaveBeenCalled()
 })
 
 it.skipIf(!canPublish)('stops before downloads if the Session temp grant supplies private pnpm configuration', async () => {

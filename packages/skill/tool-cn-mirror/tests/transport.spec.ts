@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
-import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { RequestOptions } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -457,6 +457,22 @@ describe('mirror transport', () => {
     expect(await readdir(root)).toEqual([])
     expect(requests.every(request => request.url.hostname === 'a.test')).toBe(true)
     expect(requests.every(request => request.options.rejectUnauthorized === true)).toBe(true)
+  })
+
+  it.runIf(process.platform === 'win32').each(['valid', 'corrupt'])('checks a %s cache file held open during refresh', async (state) => {
+    serve((request) => { finish(request) })
+    const downloader = transport()
+    const signal = new AbortController().signal
+    const cached = await downloader.fetchVerified(download(), signal, ignoreProgress)
+    const contents = state === 'valid' ? originalBytes : Buffer.alloc(originalBytes.length)
+    await writeFile(cached, contents)
+    await using reader = await open(cached, 'r')
+    const refresh = downloader.fetchVerified(download(), signal, ignoreProgress, { refresh: true })
+    if (state === 'valid') await expect(refresh).resolves.toBe(cached)
+    else await expect(refresh).rejects.toMatchObject({ code: 'MANAGED_DOWNLOAD_DISK' })
+    expect(await reader.readFile()).toEqual(contents)
+    expect(await readdir(root)).toEqual([basename(cached)])
+    expect(requests).toHaveLength(2)
   })
 
   it('rechecks cached data and replaces a corrupt file', async () => {

@@ -196,14 +196,22 @@ it('preserves an existing destination and refuses symlinks, traversal, and alias
   const { call, workspace, home } = await boot()
   await writeFile(join(workspace, 'original.txt'), 'old')
   await writeFile(join(home, 'outside.txt'), data)
-  await symlink(join(home, 'outside.txt'), join(workspace, 'link.txt'), 'file')
+  const link = join(workspace, 'link.txt')
+  try {
+    await symlink(join(home, 'outside.txt'), link, 'file')
+  } catch (cause) {
+    // Windows junctions exercise final-component link rejection without symlink privileges.
+    if (process.platform !== 'win32' || !(cause instanceof Error) || !('code' in cause) || cause.code !== 'EPERM') throw cause
+    await symlink(home, link, 'junction')
+  }
   await symlink(home, join(workspace, 'linked'), 'junction')
   expect(await call({ url, output: 'original.txt' })).toMatchObject({
     isError: true, error: { info: { code: 'CN_GITHUB_OUTPUT_EXISTS' } },
   })
   for (const args of [
     { output: 'link.txt' }, { output: 'linked/out.txt' }, { output: '../out.txt' },
-    { output: 'out.txt', input: 'link.txt' }, { output: 'out.txt', input: '../home/outside.txt' },
+    { output: 'out.txt', input: 'link.txt' }, { output: 'out.txt', input: 'linked/outside.txt' },
+    { output: 'out.txt', input: '../home/outside.txt' },
   ]) {
     expect(await call({ url, ...args })).toMatchObject({ isError: true })
   }

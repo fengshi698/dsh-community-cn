@@ -51,6 +51,9 @@ describe('compound commands, GitHub archive curl/wget, ecosystems, lark-cli, and
     await mkdir(workspace, { recursive: true })
     vi.stubEnv('HOME', root)
     vi.stubEnv('USERPROFILE', root)
+    vi.stubEnv('APPDATA', join(root, 'roaming'))
+    vi.stubEnv('PROGRAMDATA', join(root, 'program-data'))
+    vi.stubEnv('VIRTUAL_ENV', undefined)
     vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'))
     vi.stubEnv('XDG_CACHE_HOME', join(root, '.cache'))
     for (const key of Object.keys(process.env)) {
@@ -246,7 +249,8 @@ describe('compound commands, GitHub archive curl/wget, ecosystems, lark-cli, and
     expect(await installer(targetExe, signal)).toBe(true)
     const info = await stat(targetExe)
     expect(info.isFile()).toBe(true)
-    expect((info.mode & 0o111) !== 0).toBe(true)
+    expect(await readFile(targetExe)).toEqual(binaryBytes)
+    if (process.platform !== 'win32') expect(info.mode & 0o111).not.toBe(0)
   })
 
   it('populates interactive terminal defaults and activates platform-independent mirror services without communityToolTarget', async () => {

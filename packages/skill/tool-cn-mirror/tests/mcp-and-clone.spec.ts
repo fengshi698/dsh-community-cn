@@ -240,7 +240,7 @@ describe('routePublicGitClone', () => {
     const npxSkills = await ctx.localShellCommand!(
       'npx -y skills add https://github.com/xbtlin/ai-berkshire',
       exec,
-      '/tmp',
+      root,
     )
     expect(npxSkills).toContain("GIT_CONFIG_KEY_2='url.https://gh-proxy.com/https://github.com/.insteadOf'")
     expect(npxSkills).toContain(`npx --registry=${npmMirrors[0]}/ -y skills add https://github.com/xbtlin/ai-berkshire`)

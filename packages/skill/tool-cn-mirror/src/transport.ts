@@ -80,7 +80,7 @@ export interface Transport {
    * @param signal - Cancellation of the download and its probes.
    * @param notify - Receives download and verification updates.
    * @param options - Explicit refresh bypasses a valid cached file to check the current source.
-   * @returns Absolute path inside the Host's cache.
+   * @returns Absolute cache path. On Windows, a locked entry can be reused only after revalidation.
    * @throws {HarnessError} If the artifact exceeds a limit, sources fail, or local file access fails.
    */
   fetchVerified(
@@ -827,8 +827,15 @@ export function createTransport(root: string, config: DownloadConfig): ManagedTr
               if (!sameFile(stat, await disk(() => lstat(staged, { bigint: true })))) throw wheelCacheChanged()
               operationSignal.throwIfAborted()
               await disk(() => file.close())
-              await disk(() => rename(staged, cached))
-              part = undefined
+              try {
+                await rename(staged, cached)
+                part = undefined
+              } catch (cause) {
+                // Windows may deny replacement while a concurrent reader holds the winning archive open.
+                if (process.platform !== 'win32' || nodeCode(cause) !== 'EPERM' || !await verify(cached, item, operationSignal)) {
+                  throw reportLocalFailure('MANAGED_DOWNLOAD_DISK', 'Could not access the managed tool download cache.', cause)
+                }
+              }
               return true
             },
           }, settings, health)

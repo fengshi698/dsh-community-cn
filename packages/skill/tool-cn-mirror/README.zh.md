@@ -35,7 +35,7 @@ FFmpeg 清单固定 `imageio-ffmpeg` 0.8.2 wheel，来源包括清华 TUNA、阿
 <a id="downloads"></a>
 ## 下载
 
-Host 调用 `createTransport` 时提供缓存目录和下载设置。传输层根据清单中的固定长度和 SHA-256 重新校验缓存或新下载的文件。镜像请求采用匿名 HTTPS，且仅跟随指向来源允许列表内主机的跳转。镜像返回 Retry-After 时，传输层可继续尝试其他来源。
+Host 调用 `createTransport` 时提供缓存目录和下载设置。传输层根据清单中的固定长度和 SHA-256 重新校验缓存或新下载的文件。若其他调用正在读取缓存文件，Windows 拒绝替换该文件，传输层仅在重新校验长度和摘要后才复用它。镜像请求采用匿名 HTTPS，且仅跟随指向来源允许列表内主机的跳转。镜像返回 Retry-After 时，传输层可继续尝试其他来源。
 
 FFprobe 9.0.2 优先使用 npmmirror、腾讯云和华为云，失败后回退到 npm 官方源。Windows 优先从华为云、npmmirror、清华 TUNA 和南京大学下载 MinGit 2.56.1.2，失败后回退到 Git for Windows 发布页。macOS 通过 GH-Proxy 下载 arm64 版 dugite-native 2.56.1，失败后回退到 GitHub 原始发布地址。
 
@@ -115,7 +115,7 @@ Pip 使用精确的本机路径和哈希，从 Host 缓存安装已校验的 whe
 <a id="public-pnpm-installation"></a>
 ## 安装公开 pnpm 依赖
 
-`cn_npm_install({ project, output })` 从工作区内的单个 pnpm 项目读取 `package.json` 和 `pnpm-lock.yaml`。`project` 可用 `.` 表示工作区根目录，`output` 须为工作区内父目录已存在的新目录。系统临时目录须与工作区位于同一卷，且在工作区目录树外，供 Host 完成安装后再发布。输出包含这两个文件的逐字节副本和经过验证的 `node_modules`。在返回的目录中用返回的随包 Node 即可使用这些依赖。在 Windows 会话写入授权下，pnpm 使用沙箱私有临时目录中新建的子目录。Host 在独立的暂存目录中验证输出后再发布。
+`cn_npm_install({ project, output })` 从工作区内的单个 pnpm 项目读取 `package.json` 和 `pnpm-lock.yaml`。`project` 可用 `.` 表示工作区根目录，`output` 须为工作区内父目录已存在的新目录。系统临时目录须与工作区位于同一卷，且在工作区目录树外，供 Host 完成安装后再发布。输出包含这两个文件的逐字节副本和经过验证的 `node_modules`。在返回的目录中用返回的随包 Node 即可使用这些依赖。在 Windows 会话写入授权下，pnpm 使用沙箱私有临时目录中新建的子目录。若权限更新后已审批的输入文件仅状态变更时间不同，Host 会与审批时的副本逐字节比对，一致后才继续。Host 在独立的暂存目录中验证输出后再发布。
 
 Host 内置 [is-number 7.0.0](https://www.npmjs.com/package/is-number/v/7.0.0) 和 [Papa Parse 5.5.3](https://www.npmjs.com/package/papaparse/v/5.5.3) 的锁定记录。运维人员可向 `publicNpmTarballs` 添加官方发布的包名和精确版本、官方 tarball 的字节数和 SHA-256，以及 npm 官方元数据中的 SHA-512 完整性值。可选的 `mirror` 字段启用对应的 npmmirror 地址。在本地可写会话获批后，Host 缓存缺失时只会访问 npm 或 npmmirror 及其 CDN 的精确 tarball 地址。子进程仅使用随包 pnpm 离线处理本地 tarball，不接收用户的私服设置或凭据。
 

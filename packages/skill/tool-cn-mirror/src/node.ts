@@ -247,7 +247,15 @@ export function createNodeInstaller(
       await checkPermission()
       for (const entry of [manifest, lock]) {
         const current = await statIfPresent(entry.path)
-        if (!current || !sameFile(entry.original, current)) throw changed()
+        const { original } = entry
+        if (!current) throw changed()
+        if (sameFile(original, current)) continue
+        // Windows sandbox ACL grants can change ctime without changing the reviewed inputs.
+        if (process.platform !== 'win32' || mode !== 'workspace-write' || !current.isFile()
+          || current.dev !== original.dev || current.ino !== original.ino || current.mode !== original.mode
+          || current.nlink !== original.nlink || current.size !== original.size || current.mtimeNs !== original.mtimeNs) throw changed()
+        const reread = await checkedContents(entry.path, signal)
+        if (!sameFile(current, reread.original) || !entry.content.equals(reread.content)) throw changed()
       }
       await checkConfig(project.path, signal)
       signal.throwIfAborted()
