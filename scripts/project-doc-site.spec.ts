@@ -157,9 +157,19 @@ describe('publishableImage', () => {
     const outside = mkdtempSync(join(tmpdir(), 'dsh-doc-site-outside-'))
     roots.push(outside)
     writeFileSync(join(outside, 'secret.png'), 'not really a png\n')
-    symlinkSync(join(outside, 'secret.png'), join(root, 'packages/linked.png'))
+    let linked = join(root, 'packages/linked.png')
+    try {
+      symlinkSync(join(outside, 'secret.png'), linked)
+    } catch (cause) {
+      // A directory junction reaches the same external file without Windows symlink privileges.
+      if (process.platform !== 'win32' || !(cause instanceof Error) || !('code' in cause) || cause.code !== 'EPERM') throw cause
+      const directory = join(root, 'packages/linked')
+      symlinkSync(outside, directory, 'junction')
+      linked = join(directory, 'secret.png')
+    }
 
-    expect(publishableImage(join(root, 'packages/linked.png'), realpathSync(root))).toBeUndefined()
+    expect(realpathSync(linked)).toBe(realpathSync(join(outside, 'secret.png')))
+    expect(publishableImage(linked, realpathSync(root))).toBeUndefined()
     expect(publishableImage(join(outside, 'secret.png'), realpathSync(root))).toBeUndefined()
   })
 
