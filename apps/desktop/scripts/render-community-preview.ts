@@ -56,6 +56,38 @@ function png(width: number, height: number, viewBox: string, content: string) {
   return sharp(Buffer.from(svg)).resize(width, height).png().toBuffer()
 }
 
+function installerBanner(dark: boolean) {
+  const wave = dark ? '#607eff' : '#819bff'
+  const crest = dark ? '#79dbff' : '#76caff'
+  const glint = dark ? '#a2b7ff' : '#7794ff'
+  return `<defs>
+    <radialGradient id="halo">
+      <stop stop-color="${wave}" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="${wave}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tide" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="${wave}" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="${wave}" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="foam">
+      <stop stop-color="${crest}"/><stop offset="0.5" stop-color="${wave}"/><stop offset="1" stop-color="${crest}"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="300" cy="98" rx="286" ry="98" fill="url(#halo)"/>
+  <path d="M0 104 C94 48 166 98 242 126 S414 150 498 98 Q551 65 600 81 V196 H0Z" fill="url(#tide)"/>
+  <path d="M0 137 C115 172 180 70 305 97 S482 179 600 116 V196 H0Z" fill="url(#tide)"/>
+  <g fill="none" stroke="url(#foam)">
+    <path d="M0 113 C94 57 166 107 242 135 S414 159 498 107 Q551 74 600 90" opacity="0.5"/>
+    <path d="M0 128 C115 163 180 61 305 88 S482 170 600 107" opacity="0.6"/>
+  </g>
+  <g fill="${glint}">
+    <path d="M190 49Q191 58 200 59Q191 60 190 69Q189 60 180 59Q189 58 190 49Z"/>
+    <path d="M422 65Q423 71 429 72Q423 73 422 79Q421 73 415 72Q421 71 422 65Z"/>
+    <circle cx="155" cy="115" r="2.5"/><circle cx="391" cy="40" r="2.5"/><circle cx="461" cy="138" r="2"/>
+  </g>
+  <g transform="translate(223.2 21.2) scale(0.15)">${tileContent({ shadow: true })}</g>`
+}
+
 if (import.meta.main) {
   await mkdir(root, { recursive: true })
   const save = (file: string, bytes: Buffer) => writeFile(join(root, file), bytes)
@@ -66,11 +98,8 @@ if (import.meta.main) {
     png: await png(size, size, '92 92 840 840', tileContent({ whaleScale: 0.68 })),
   })))
   await save('tray-windows.ico', packIco(icons))
-  const badge = `<g transform="translate(212.95 10.95) scale(0.17)">${tileContent()}</g>`
   for (const dark of [false, true]) {
-    const accent = dark ? '#4c5f99' : '#b8c7f4'
-    const banner = `<g fill="${accent}"><circle cx="199" cy="98" r="5"/><circle cx="401" cy="98" r="5"/>
-      <path d="M119 97H178V99H119Z M422 97H481V99H422Z"/></g>${badge}`
+    const banner = installerBanner(dark)
     for (const size of [1, 2]) {
       await save(`brand${dark ? '-dark' : ''}${size === 2 ? '-2x' : ''}.png`, await png(600 * size, 196 * size, '0 0 600 196', banner))
     }

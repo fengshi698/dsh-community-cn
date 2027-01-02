@@ -1,10 +1,22 @@
 ; Figma logical pixels, independent of the Windows display scale.
 !define INSTALLER_WINDOW_SIZE 600
-!define INSTALLER_BRAND_Y 174
-!define INSTALLER_BRAND_HEIGHT 196
-!define INSTALLER_BUTTON_X 240
+!ifdef DSH_COMMUNITY_CHANNEL
+    !define INSTALLER_BRAND_Y 64
+    !define INSTALLER_BRAND_HEIGHT 300
+    !define INSTALLER_BUTTON_X 184
+    !define INSTALLER_BUTTON_WIDTH 232
+    !define INSTALLER_BROWSE_WIDTH 120
+!else
+    !define INSTALLER_BRAND_Y 174
+    !define INSTALLER_BRAND_HEIGHT 196
+    !define INSTALLER_BUTTON_X 240
+    !define INSTALLER_BUTTON_WIDTH 120
+    !define INSTALLER_BROWSE_WIDTH 80
+!endif
+!define /math INSTALLER_BROWSE_X 536 - ${INSTALLER_BROWSE_WIDTH}
+!define /math INSTALLER_EDIT_WIDTH ${INSTALLER_BROWSE_X} - 72
+!define /math INSTALLER_EDIT_INNER_WIDTH ${INSTALLER_EDIT_WIDTH} - 24
 !define INSTALLER_BUTTON_Y 490
-!define INSTALLER_BUTTON_WIDTH 120
 !define INSTALLER_BUTTON_HEIGHT 44
 !define INSTALLER_BUTTON_DIAMETER 20
 !define INSTALLER_PROGRESS_X 64
@@ -12,8 +24,8 @@
 !define INSTALLER_PROGRESS_WIDTH 472
 !define INSTALLER_PROGRESS_HEIGHT 6
 !define INSTALLER_PROGRESS_DIAMETER 4
-!define INSTALLER_STATUS_Y 512
-!define INSTALLER_STATUS_HEIGHT 22
+!define INSTALLER_STATUS_Y 370
+!define INSTALLER_STATUS_HEIGHT 62
 !define INSTALLER_FONT "Microsoft YaHei UI"
 !define INSTALLER_BUTTON_FONT_SIZE 16
 !define INSTALLER_STATUS_FONT_SIZE 14
@@ -94,4 +106,18 @@ Function InstallerResolveTheme
         StrCpy $InstallerButtonText 0xFFFFFF
         StrCpy $InstallerBorder 0xFFBBC0C8
     ${EndIf}
+    !ifdef DSH_COMMUNITY_CHANNEL
+        ${If} $InstallerTheme == "dark"
+            StrCpy $InstallerPrimary 0xFFA6B6FF
+            StrCpy $InstallerPrimaryHover 0xFFBBC7FF
+            StrCpy $InstallerPrimaryPressed 0xFF8DA1FF
+            StrCpy $InstallerButtonText 0x441D12
+            StrCpy $InstallerBorder 0xFF51576D
+        ${Else}
+            StrCpy $InstallerPrimary 0xFF405DF0
+            StrCpy $InstallerPrimaryHover 0xFF304DDE
+            StrCpy $InstallerPrimaryPressed 0xFF263FC4
+            StrCpy $InstallerBorder 0xFFCCD3E5
+        ${EndIf}
+    !endif
 FunctionEnd

@@ -154,7 +154,8 @@ export function createElectronBuilderConfig(
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
         '-OutputDirectory', join(buildPaths.root, 'installer-ui'),
-        ...(community ? ['-ProductName', productName, '-AssetDirectory', artwork] : [])], {
+        ...(community ? ['-ProductName', productName, '-AssetDirectory', artwork, '-BuildVersion', buildVersion,
+          '-InstallerTitle', community.channel === 'preview' ? 'DSH Community CN' : productName] : [])], {
         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
       })
       await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'), renderInstallerStrings(readInstallerLocales()).replaceAll('DeepSeek Harness', productName), 'utf8')

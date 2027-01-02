@@ -169,6 +169,48 @@ static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
     return DefSubclassProc(window, message, wparam, lparam);
 }
 
+#ifdef DSH_INSTALLER_VERSION
+// The welcome bitmap starts at y=64; the progress buffer covers the entire window.
+static bool PaintCommunityBrand(Graphics& graphics, Image& brand, bool dark, int top) {
+    graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    ImageAttributes edges;
+    edges.SetWrapMode(WrapModeTileFlipXY);
+    if (graphics.DrawImage(&brand, Rect(0, top + 28, 600, 196), 0, 0,
+            static_cast<int>(brand.GetWidth()), static_cast<int>(brand.GetHeight()), UnitPixel, &edges) != Ok) return false;
+    graphics.SetPixelOffsetMode(PixelOffsetModeDefault);
+    graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    StringFormat centered;
+    centered.SetAlignment(StringAlignmentCenter);
+    centered.SetLineAlignment(StringAlignmentCenter);
+    centered.SetFormatFlags(StringFormatFlagsNoWrap);
+    centered.SetTrimming(StringTrimmingEllipsisCharacter);
+    Font title(L"Segoe UI Semibold", 28, FontStyleRegular, UnitPixel);
+    Font detail(L"Segoe UI", 14, FontStyleRegular, UnitPixel);
+    SolidBrush ink(dark ? Color(0xFFF5F7FF) : Color(0xFF18213D));
+    SolidBrush muted(dark ? Color(0xFFAAB3CC) : Color(0xFF606B85));
+    return graphics.DrawString(DSH_INSTALLER_TITLE, -1, &title, RectF(24, top + 224.0f, 552, 44), &centered, &ink) == Ok
+        && graphics.DrawString(L"v" DSH_INSTALLER_VERSION L"    \x00B7    Windows x64", -1, &detail,
+            RectF(24, top + 272.0f, 552, 24), &centered, &muted) == Ok;
+}
+
+// NSIS owns the returned opaque bitmap and releases it when the welcome page closes.
+extern "C" __declspec(dllexport) HBITMAP __cdecl InstallerCreateBrand(LPCWSTR path, UINT dpi, ARGB background, int height) {
+    Image brand(path);
+    if (brand.GetLastStatus() != Ok) return nullptr;
+    Bitmap bitmap(MulDiv(600, dpi, 96), MulDiv(height, dpi, 96), PixelFormat24bppRGB);
+    if (bitmap.GetLastStatus() != Ok) return nullptr;
+    {
+        Graphics graphics(&bitmap);
+        graphics.Clear(Color(background));
+        graphics.ScaleTransform(dpi / 96.0f, dpi / 96.0f);
+        if (!PaintCommunityBrand(graphics, brand, background != 0xFFFFFFFF, 0)) return nullptr;
+    }
+    HBITMAP result = nullptr;
+    return bitmap.GetHBITMAP(Color(background), &result) == Ok ? result : nullptr;
+}
+#endif
+
 static void FillProgress(Graphics& graphics, Brush& brush, REAL width) {
     if (width <= 0) return;
     if (width < 4) { graphics.FillRectangle(&brush, 64.0f, 482.0f, width, 6.0f); return; }
@@ -253,8 +295,13 @@ static LRESULT DrawFinishControl(const ProgressPage& page, NMCUSTOMDRAW& draw) {
     const bool hot = (draw.uItemState & CDIS_HOT) != 0;
     const Color background = page.dark ? Color(255,21,21,23) : Color(255,255,255,255);
     const Color foreground = page.dark ? Color(255,255,255,255) : Color(255,15,17,21);
+#ifdef DSH_INSTALLER_VERSION
+    const Color accent = page.dark ? Color(0xFFA6B6FF) : Color(0xFF405DF0);
+    const Color inverse = page.dark ? Color(0xFF121D44) : Color(0xFFFFFFFF);
+#else
     const Color accent = page.dark ? Color(255,249,250,251) : Color(255,15,17,21);
     const Color inverse = page.dark ? Color(255,15,17,21) : Color(255,255,255,255);
+#endif
     RECT rect; GetClientRect(control, &rect);
     HDC dc = draw.hdc;
     const int saved = SaveDC(dc);
@@ -266,8 +313,13 @@ static LRESULT DrawFinishControl(const ProgressPage& page, NMCUSTOMDRAW& draw) {
         const bool checked = checkbox && SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED;
         Color fill = primary ? accent : background;
         if (primary && (hot || pressed)) {
+#ifdef DSH_INSTALLER_VERSION
+            if (page.dark) fill = pressed ? Color(0xFF8DA1FF) : Color(0xFFBBC7FF);
+            else fill = pressed ? Color(0xFF263FC4) : Color(0xFF304DDE);
+#else
             fill = page.dark ? (pressed ? Color(255,212,219,233) : Color(255,233,236,242))
                              : (pressed ? Color(255,0,0,0) : Color(255,45,49,53));
+#endif
         } else if (checkbox) {
             fill = checked ? accent : background;
         } else if (hot || pressed) {
@@ -393,7 +445,12 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
                 SolidBrush track(page->dark ? Color(255, 97, 102, 107) : Color(255, 233, 236, 242));
                 SolidBrush ink(page->dark ? Color(255, 255, 255, 255) : Color(255, 15, 17, 21));
                 FillProgress(graphics, track, 472.0f);
-                FillProgress(graphics, ink, 472.0f * static_cast<REAL>(page->progress.value) / 100);
+#ifdef DSH_INSTALLER_VERSION
+                SolidBrush fill(page->dark ? Color(0xFFA6B6FF) : Color(0xFF405DF0));
+#else
+                SolidBrush& fill = ink;
+#endif
+                FillProgress(graphics, fill, 472.0f * static_cast<REAL>(page->progress.value) / 100);
                 FontFamily family(L"Microsoft YaHei UI");
                 Font font(&family, 14, FontStyleRegular, UnitPixel);
                 StringFormat centered;
@@ -402,6 +459,7 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
                 WCHAR caption[160];
                 wsprintfW(caption, page->captions[page->progress.CaptionStage()], percent);
                 SetWindowTextW(window, caption);
+                graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
                 graphics.DrawString(caption, -1, &font, RectF(48, 512, 504, 22), &centered, &ink);
             }
         }
@@ -462,6 +520,7 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
     // Opaque pixels are shared by GDI+ drawing and the window's GDI blit.
     page->buffer = new Bitmap(size, size, size * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(pixels));
     if (!page->buffer || page->buffer->GetLastStatus() != Ok) { delete page; return nullptr; }
+    bool painted = true;
     {
         // Static artwork stays in the buffer for this page's lifetime.
         Graphics graphics(page->buffer);
@@ -470,9 +529,14 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
         graphics.SetSmoothingMode(SmoothingModeAntiAlias);
         graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
         graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
-        graphics.DrawImage(page->brand, Rect(0, 174, 600, 196));
+#ifdef DSH_INSTALLER_VERSION
+        painted = PaintCommunityBrand(graphics, *page->brand, page->dark, 64);
+#else
+        painted = graphics.DrawImage(page->brand, Rect(0, 174, 600, 196)) == Ok;
+#endif
         PaintCaptionButtons(graphics, *page);
     }
+    if (!painted) { delete page; return nullptr; }
     delete page->brand;
     page->brand = nullptr;
     HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN,
@@ -512,7 +576,12 @@ extern "C" __declspec(dllexport) BOOL __cdecl InstallerFinishProgress(HWND windo
         if (child) SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
         return child;
     };
-    page->finish = button(0x6100,finish,BS_DEFPUSHBUTTON,scaled(240),scaled(490),scaled(120),scaled(44),page->finishFont);
+#ifdef DSH_INSTALLER_VERSION
+    const int finishWidth = 232;
+#else
+    const int finishWidth = 120;
+#endif
+    page->finish = button(0x6100,finish,BS_DEFPUSHBUTTON,scaled((600-finishWidth)/2),scaled(490),scaled(finishWidth),scaled(44),page->finishFont);
     page->launch = button(0x6101,launch,BS_AUTOCHECKBOX,(scaled(600)-launchWidth)/2,scaled(438),launchWidth,scaled(32),page->launchFont);
     page->minimize = button(0x6102,L"\x2212",BS_PUSHBUTTON,scaled(504),scaled(8),scaled(40),scaled(32),page->finishFont);
     page->close = button(0x6103,L"\x00d7",BS_PUSHBUTTON,scaled(548),scaled(8),scaled(40),scaled(32),page->finishFont);

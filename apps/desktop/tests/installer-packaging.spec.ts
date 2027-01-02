@@ -183,13 +183,20 @@ it.each(['mac-arm64', 'win-x64'] as const)('uses only local community preview br
   if (target === 'win-x64') {
     expect(config.extraResources).toContainEqual({ from: join(directory, 'tray-windows.ico'), to: 'tray.ico' })
     await config.beforeBuild()
-    expect(execute).toHaveBeenLastCalledWith('powershell.exe', expect.arrayContaining(['-AssetDirectory', directory]), expect.anything())
+    expect(execute).toHaveBeenLastCalledWith('powershell.exe', expect.arrayContaining([
+      '-AssetDirectory', directory, '-ProductName', 'DSH Community Preview', '-BuildVersion', config.buildVersion,
+      '-InstallerTitle', 'DSH Community CN',
+    ]), expect.anything())
     assets.push('tray-windows.ico', 'brand.png', 'brand-2x.png', 'brand-dark.png', 'brand-dark-2x.png', 'uninstaller-sidebar.png')
   }
   for (const asset of assets) {
     const official = asset.startsWith('icon-') || asset.startsWith('tray-') ? 'resources' : 'installer/assets'
     const bytes = readFileSync(join(directory, asset))
     expect(bytes.length).toBeGreaterThan(0)
+    if (asset.startsWith('brand')) {
+      const scale = asset.endsWith('-2x.png') ? 2 : 1
+      expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([600 * scale, 196 * scale])
+    }
     expect(bytes.equals(readFileSync(join(import.meta.dirname, '..', official, asset)))).toBe(false)
   }
 })

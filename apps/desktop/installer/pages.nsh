@@ -78,27 +78,46 @@ Function InstallerCreate
     ${If} $InstallerTheme == "dark"
         StrCpy $5 "brand-dark"
     ${EndIf}
-    ${If} $InstallerDpi <= 96
-        ${NSD_SetStretchedImage} $4 "$PLUGINSDIR\$5.bmp" $InstallerImage
-    ${Else}
-        ${NSD_SetStretchedImage} $4 "$PLUGINSDIR\$5-2x.bmp" $InstallerImage
-    ${EndIf}
+    !ifdef DSH_COMMUNITY_CHANNEL
+        System::Call '$PLUGINSDIR\window-frame.dll::InstallerCreateBrand(w "$PLUGINSDIR\$5-2x.bmp", i $InstallerDpi, i $InstallerBgArgb, i ${INSTALLER_BRAND_HEIGHT}) p.s ?c'
+        Pop $InstallerImage
+        ${If} $InstallerImage == 0
+            MessageBox MB_OK|MB_ICONSTOP "$(INSTALLER_UI_ERROR)"
+            SetErrorLevel 2
+            Quit
+        ${EndIf}
+        SendMessage $4 ${STM_SETIMAGE} ${IMAGE_BITMAP} $InstallerImage
+    !else
+        ${If} $InstallerDpi <= 96
+            ${NSD_SetStretchedImage} $4 "$PLUGINSDIR\$5.bmp" $InstallerImage
+        ${Else}
+            ${NSD_SetStretchedImage} $4 "$PLUGINSDIR\$5-2x.bmp" $InstallerImage
+        ${EndIf}
+    !endif
 
     ${NSD_CreateLabel} 0 0 0 0 ""
     Pop $InstallerStatus
     !insertmacro InstallerPlace $InstallerStatus 48 ${INSTALLER_STATUS_Y} 504 ${INSTALLER_STATUS_HEIGHT}
-    ${NSD_AddStyle} $InstallerStatus ${SS_CENTER}|${SS_CENTERIMAGE}
+    ${NSD_AddStyle} $InstallerStatus ${SS_CENTER}
     SendMessage $InstallerStatus ${WM_SETFONT} $InstallerSmallFont 1
-    !insertmacro InstallerControlColors $InstallerStatus
+    ${If} $InstallerTheme == "dark"
+        SetCtlColors $InstallerStatus FFA69E 151517
+    ${Else}
+        SetCtlColors $InstallerStatus B42318 FFFFFF
+    ${EndIf}
 
     ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_CHOOSE_PATH)"
     Pop $InstallerChoose
-    !insertmacro InstallerPlace $InstallerChoose 232 438 136 28
+    !ifdef DSH_COMMUNITY_CHANNEL
+        !insertmacro InstallerPlace $InstallerChoose ${INSTALLER_BUTTON_X} 434 ${INSTALLER_BUTTON_WIDTH} 34
+    !else
+        !insertmacro InstallerPlace $InstallerChoose 232 438 136 28
+    !endif
     ${NSD_OnClick} $InstallerChoose InstallerExpandPath
     ${NSD_OnNotify} $InstallerChoose InstallerPaintButton
     ${NSD_CreateBitmap} 0 0 0 0 ""
     Pop $InstallerEditFrame
-    !insertmacro InstallerPlace $InstallerEditFrame 64 434 384 34
+    !insertmacro InstallerPlace $InstallerEditFrame 64 434 ${INSTALLER_EDIT_WIDTH} 34
     Call InstallerDrawEditFrame
     ${NSD_CreateText} 0 0 0 0 "$InstallerPath"
     Pop $InstallerEdit
@@ -121,7 +140,7 @@ Function InstallerCreate
     System::Call 'user32::ReleaseDC(p $InstallerEdit, p r4)'
     System::Call 'kernel32::MulDiv(i 76, i $InstallerDpi, i 96) i.r0'
     System::Call 'kernel32::MulDiv(i 434, i $InstallerDpi, i 96) i.r1'
-    System::Call 'kernel32::MulDiv(i 360, i $InstallerDpi, i 96) i.r2'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_EDIT_INNER_WIDTH}, i $InstallerDpi, i 96) i.r2'
     System::Call 'kernel32::MulDiv(i 34, i $InstallerDpi, i 96) i.r3'
     IntOp $3 $3 - $7
     IntOp $3 $3 / 2
@@ -133,7 +152,7 @@ Function InstallerCreate
     ${NSD_OnChange} $InstallerEdit InstallerPathChanged
     ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_BROWSE)"
     Pop $InstallerBrowse
-    !insertmacro InstallerPlace $InstallerBrowse 456 434 80 34
+    !insertmacro InstallerPlace $InstallerBrowse ${INSTALLER_BROWSE_X} 434 ${INSTALLER_BROWSE_WIDTH} 34
     ${NSD_OnClick} $InstallerBrowse InstallerBrowsePath
     ${NSD_OnNotify} $InstallerBrowse InstallerPaintButton
     ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_INSTALL)"
@@ -237,7 +256,6 @@ Function InstallerValidateEditedPath
     ${NSD_GetText} $InstallerEdit $InstallerPath
     Call InstallerValidatePath
     ${NSD_SetText} $InstallerStatus "$InstallerError"
-    !insertmacro InstallerPlace $InstallerStatus 48 542 504 42
     ShowWindow $InstallerStatus 5
 FunctionEnd
 
@@ -325,6 +343,16 @@ Function InstallerPaintButton
     ${Else}
         System::Call 'gdi32::SetTextColor(p R4, i $InstallerTextColorref)'
     ${EndIf}
+    !ifdef DSH_COMMUNITY_CHANNEL
+        ${If} $R0 == $InstallerChoose
+        ${OrIf} $R0 == $InstallerBrowse
+            ${If} $InstallerTheme == "dark"
+                System::Call 'gdi32::SetTextColor(p R4, i 0xFFB6A6)'
+            ${Else}
+                System::Call 'gdi32::SetTextColor(p R4, i 0xC44732)'
+            ${EndIf}
+        ${EndIf}
+    !endif
     System::Call 'gdi32::SelectObject(p R4, p $InstallerFont)'
     ${If} $R0 == $InstallerChoose
     ${OrIf} $R0 == $InstallerBrowse

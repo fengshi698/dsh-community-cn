@@ -1,18 +1,22 @@
 ﻿<# Compile the x86 DWM helper and raster assets embedded in the NSIS installer. #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory, [string]$AssetDirectory, [ValidatePattern('^[A-Za-z0-9 ]+$')][string]$ProductName, [switch]$TestProgress, [switch]$CompileProgressOnly)
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$AssetDirectory, [ValidatePattern('^[A-Za-z0-9 ]+$')][string]$ProductName, [ValidatePattern('^[A-Za-z0-9 ]+$')][string]$InstallerTitle, [ValidatePattern('^[A-Za-z0-9.+-]+$')][string]$BuildVersion, [switch]$TestProgress, [switch]$CompileProgressOnly)
 $ErrorActionPreference = 'Stop'
 $installerRoot = Join-Path $PSScriptRoot '../installer'
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force $output | Out-Null
 $source = Join-Path $installerRoot 'window-frame.cpp'
 $library = Join-Path $output 'window-frame.dll'
-if ($ProductName -and !$AssetDirectory) { throw 'Community installer artwork is required.' }
+if ($ProductName -and (!$AssetDirectory -or !$BuildVersion -or !$InstallerTitle)) { throw 'Community installer artwork, title and build version are required.' }
 if (!$AssetDirectory) { $AssetDirectory = Join-Path $installerRoot 'assets' }
 $productFlags = ''
 if ($ProductName) {
     $header = Join-Path $output 'community-product.h'
-    [IO.File]::WriteAllText($header, ('#define DSH_INSTALLER_PRODUCT L"' + $ProductName + '"'), [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllLines($header, @(
+        ('#define DSH_INSTALLER_PRODUCT L"' + $ProductName + '"'),
+        ('#define DSH_INSTALLER_TITLE L"' + $InstallerTitle + '"'),
+        ('#define DSH_INSTALLER_VERSION L"' + $BuildVersion + '"')
+    ), [Text.Encoding]::ASCII)
     $productFlags = '/FI"' + $header + '" '
 }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
